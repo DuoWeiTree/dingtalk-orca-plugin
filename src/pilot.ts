@@ -35,7 +35,7 @@ export function due(all: Wait[], now: number, quietMs: number, slowMs: number): 
 }
 const plain = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 /** 交出去、还在等 bot 看完的那一封。since：从什么时候起一直没有回音。 */
-type Flight = { requestId: string; at: number; since: number; /** 全自动里是哪个会话的，空的就是大家共用的那个聊天。 */ conv: string; /** 认回复用的记号；空的就是这一封不能回。 */ tag: string; to: To | null }
+type Flight = { requestId: string; at: number; since: number; /** 全自动里是哪个会话的，空的就是大家共用的那个聊天。 */ conv: string; /** 认回复用的记号；空的就是这一封不能回。 */ tag: string; to: To | null; /** 里面最后一条是什么时候说的：在这以后主人自己说过话，就不替主人回了。 */ last?: number }
 export type Working = 'copilot' | 'auto'
 export type Pilot = ReturnType<typeof createPilot>
 export function createPilot(o: {
@@ -71,8 +71,8 @@ export function createPilot(o: {
   // ---------- 哪些不交 ----------
   /** 自己发的、本机机器人回给主人的，不交：不然会自己和自己说起来。返回原因，空的就是要交。 */
   function judge(m: Sender): string {
-    const me = box!.get('me'), no = (s: string): string => { log.say(`不交给 bot：${s}`); return s }
-    if (me ? m.senderId === me : m.filled && !!m.sender && m.sender === box!.get('name')) return no('主人自己发的')
+    const me = box!.self(), no = (s: string): string => { log.say(`不交给 bot：${s}`); return s }
+    if (me && m.senderId ? m.senderId === me : !!m.sender && m.sender === box!.get('name') && !o.robots().includes(m.sender)) return no(me ? '主人自己发的' : '主人自己发的，编号还没认准，按名字拦的')
     if (m.single && list('robots').includes(m.conv)) return no('本机机器人的单聊')
     const t = plain(m.text), now = Date.now(), byName = !!m.sender && o.robots().includes(m.sender); said = said.filter((x) => now - x.at < 10 * MINUTE)
     if (!byName && !(t.length >= 12 && said.some((x) => x.text.startsWith(t) || t.startsWith(x.text)))) return '' // 太短的话人也会说，不拿来认
@@ -123,13 +123,13 @@ export function createPilot(o: {
     if (!r.ok && isPaused(r)) { back('bot 暂停着', MINUTE); o.onPaused(); return }
     if (!r.ok) return bad(r.why)
     b.pending.done(ids); fails = retry = 0; why = ''; gave.push(Date.now()); if (r.value.chat) setChat(b, conv, r.value.chat)
-    const f: Flight = { requestId: r.value.requestId, at: Date.now(), since: Date.now(), conv, tag, to }, was = flights.find((x) => x.conv === conv && !x.tag); if (!tag && was) f.since = was.since
+    const f: Flight = { requestId: r.value.requestId, at: Date.now(), since: Date.now(), conv, tag, to, last: Math.max(...gs.flatMap((g) => g.lines.map((l) => l.at))) }, was = flights.find((x) => x.conv === conv && !x.tag); if (!tag && was) f.since = was.since
     flights = [...flights.filter((x) => x !== was), f]; keepFlights(b); log.say(`交给 bot 了：${n} 件，${gs.length} 处，${mode === 'auto' ? (o.blocked() ? '只提醒，' : tag ? '可以回，' : conv ? `不能回（${how.stop ?? ''}），` : '') : ''}信号 ${f.requestId}，最早的等了 ${span(t0 - ws[0]!.came)}，${chat ? '接着原来的聊天' : '新开一个聊天'}，${Date.now() - t0}ms`); o.changed(); listen()
   }
   /** 全自动里这一封能不能回。钱、合同、人事、承诺时间，回满了的，都只来问主人。 */
   function may(b: Inbox, conv: string, g: Group): { how: How; tag: string; to: To | null } {
     const no = (stop: string): { how: How; tag: string; to: null } => ({ how: { mode: 'auto', ...(conv && { stop }) }, tag: '', to: null }); if (!conv) return no('')
-    const { single } = b.pending.place(conv), who = placeOf(g), to: To = { conv, single, id: single ? b.pending.peer(conv, b.get('me')) : conv, who }, r = risk(g.lines.map((l) => l.text).join('\n'))
+    const { single } = b.pending.place(conv), who = placeOf(g), to: To = { conv, single, id: single ? b.pending.peer(conv, b.self()) : conv, who }, r = risk(g.lines.map((l) => l.text).join('\n'))
     if (r) return no(`说到了${r}`); if (!to.id) return no('不知道对方的编号'); if (replies.full(conv, who)) { o.changed(); return no(`这一小时已经回了 ${o.options().autoLimit} 次`) }
     const tag = newReplyTag(); return { how: { mode: 'auto', tag }, tag, to }
   }
@@ -151,7 +151,7 @@ export function createPilot(o: {
   /** 全自动里 bot 看完了：要回的排去发，不该发的拦下来告诉主人。 */
   function answered(b: Inbox, f: Flight, to: To, body: string): void {
     if (muted) { log.say('bot 写了回复，但正在停下全自动，不发'); return }
-    const { text, why } = readReply(body, f.tag), r = risk(text, true), stop = why || (text && o.blocked()) || (r && `里面说到了${r}`) || (text && b.pending.mine(f.conv, b.get('me'), f.at) > replies.count(f.conv, f.at) ? '主人自己已经在这个会话里说话了' : '') || (text && replies.full(f.conv, to.who) ? `这一小时已经回了 ${o.options().autoLimit} 次` : '')
+    const { text, why } = readReply(body, f.tag), r = risk(text, true), stop = why || (text && o.blocked()) || (r && `里面说到了${r}`) || (text && b.pending.mine(f.conv, b.self(), f.last ?? f.at) > replies.count(f.conv, f.last ?? f.at) ? '主人自己已经在这个会话里说话了' : '') || (text && replies.full(f.conv, to.who) ? `这一小时已经回了 ${o.options().autoLimit} 次` : '')
     if (!text && !why) { log.say('bot 说不用回'); return }
     if (stop) { log.say(`bot 写的回复没有发：${stop}`); tell(`stop.${f.requestId}`, `给${to.who}的回复没有发，因为${stop}`); return }
     replies.push(to, text, `orca-${createHash('sha256').update(f.requestId).digest('hex').slice(0, 24)}`)

@@ -26,6 +26,8 @@ export function createPending(db: DatabaseSync, dir: string) {
     done(ids: string[]): void { for (const id of ids) run('DELETE FROM pending WHERE id=? AND taken=1', id) },
     /** 没交成，或者交到一半停下了：放回去。 */
     back(): void { run('UPDATE pending SET taken=0') },
+    /** 主人自己发的，不该排着。返回去掉了几条。 */
+    drop: (me: string): number => Number(db.prepare("DELETE FROM pending WHERE kind IN ('dm','at','group') AND object IN (SELECT id FROM messages WHERE sender_id=?)").run(me).changes),
     clear(): void { run('DELETE FROM pending') },
     place(conv: string): Place { const c = one('SELECT title, single FROM conversations WHERE id=?', conv); return { title: str(c.title), single: !!c.single } },
     /** 单聊的对方是谁：不是主人自己的那一个。 */

@@ -50,6 +50,7 @@ export function overall(problems: Problem[], all: (Health & { bot: string })[], 
   const n = all.length, why = [...problems.map((x) => x.title), ...all.filter((h) => h.tone !== 'success').map((h) => `${h.bot}：${h.word}`)], auto = p.mode === 'auto', name = auto ? '全自动' : '副驾驶'
   const s = (tone: Overall['tone'], text: string, tip: string): Overall => ({ tone, text: `钉钉：${text}`, tip: [`钉钉：${tip}`, ...why].join('；') }), h = p.halt, gone = h?.why === 'gone' ? '已被删除' : '已暂停'
   if (h?.why === 'auth' || h?.why === 'denied') return s('danger', '全自动已暂停', `${h.why === 'auth' ? '钉钉要你先授权' : '公司的钉钉不让这样做'}，全自动已暂停，先只提醒你，请打开设置页重试`)
+  if (h?.why === 'self') return s('danger', '全自动已暂停', '还没认准哪些消息是你自己发的，全自动已暂停，先只提醒你，认准了会自己恢复')
   if (h && h.why !== 'choose') return h.mode === 'auto' ? s('danger', '全自动已暂停', `「${h.name}」${gone}，全自动已暂停，请换一个 bot 或回到默认`) : s('danger', '个人事件已暂停', `「${h.name}」${gone}，个人事件已暂停，请换一个 bot 或回到默认`)
   if (auto && p.dead) return s('danger', '全自动已暂停', `有 ${p.failed} 项事件没开成，请打开设置页查看并重试`)
   if (bad) return s('danger', `${bad} 处要处理`, '点一下打开面板')

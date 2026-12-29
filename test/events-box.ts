@@ -13,7 +13,7 @@ export const test = (name: string, fn: () => Promise<void>) => base(name, async 
 export type Kind = EventRow['id']
 export const IM = 'user_im_message_receive_', MSG = [IM + 'o2o_all', IM + 'group_all']; export const dirOf = (w = ME): string => inboxDir(w.corp_id, w.user_id)
 /** 别的程序：在假的进程表里放一个。 */
-export const rival = (cmd = `dws event consume ${IM}group_all --flatten`): void => { mkdirSync(path.join(PROC, '4321')); writeFileSync(path.join(PROC, '4321/cmdline'), cmd.replaceAll(' ', '\0')); writeFileSync(path.join(PROC, '4321/stat'), '4321 (dws) S 1 1') }
+export const rival = (cmd = `dws event consume ${IM}group_all --flatten`): void => { mkdirSync(path.join(PROC, '4321'), { recursive: true }); writeFileSync(path.join(PROC, '4321/cmdline'), cmd.replaceAll(' ', '\0')); writeFileSync(path.join(PROC, '4321/stat'), '4321 (dws) S 1 1') }
 const quietLog = { say: () => {}, hideId: () => {}, hideSecret: () => {} } as never
 /** 一台已经在副驾驶、交给小甲、但一种都没开的电脑；new：刚装好，还没选过。 */
 export async function pc(plan: Plan = {}, options = {}, how: 'pilot' | 'auto' | 'new' = 'pilot') {

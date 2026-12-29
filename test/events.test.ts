@@ -2,7 +2,7 @@
 import { assert } from 'orca/testing'
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { listening } from '../src/others'
+import { listening, rivals } from '../src/others'
 import { clean, inboxRoot } from '../src/store/inbox'
 import { box, quiet, until } from './box'
 import { fakeDws, ME } from './dws'
@@ -44,3 +44,12 @@ test('钉钉送来的字段对不上：别的照收，原文留着，入会凭�
   const raw = await b.rows('raw', 3); assert.ok(raw.some((r) => String(r.id).endsWith(':odd1'))); assert.ok(!JSON.stringify(raw).includes('KEEP-OUT')); assert.deepEqual(b.sql('SELECT id FROM schedules'), [{ id: 'cal-ok' }]); assert.deepEqual(b.sql('SELECT id FROM meetings'), []); await b.close()
 })
 test('连不上钉钉：说连不上，自己再试，好了就开', async () => { const b = await pc({ hang: true, wait: 300 }); await b.set('todo', true); const r = await b.is('todo', 'failed'); assert.deepEqual([r.why, r.on], ['连不上钉钉，会自动再试', true]); b.dws.set({ hang: false }); await b.is('todo', 'on') })
+test('别的账号在收，不算抢；同一个账号、没写、看不出来的都算；Windows 和 macOS 的写法也认得', () => {
+  const me = `${ME.corp_id}:${ME.user_id}`, tail = `event consume ${IM}group_all`, no = [`node /x/dws --profile c2:u2 ${tail}`, `/x/dws ${tail} --profile=c2:u2`, `"C:\\x\\dws.exe" --profile "c2:u2" ${tail}`, `cmd.exe /d /s /c ""C:\\x\\dws.cmd" "--profile" "c2:u2" "event" "consume" "${IM}at""`, `/x y/dws --profile ${ME.corp_id}:u2 ${tail}`]
+  const yes: [string, string][] = [[`dws --profile ${me} ${tail}`, '是同一个账号'], [`"C:\\x\\dws.exe" "--profile" "${me}" ${tail}`, '是同一个账号'], [`dws --profile=${me} --profile c2:u2 ${tail}`, '是同一个账号'], [`dws ${tail}`, '没写是哪个账号'], [`dws --profile 公司 ${tail}`, '看不出是哪个账号'], [`dws ${tail} --profile`, '没写是哪个账号']]
+  for (const c of no) assert.deepEqual(rivals(c, me), { counts: false, why: '是别的账号' }, c); for (const [c, why] of yes) assert.deepEqual(rivals(c, me), { counts: true, why }, c); assert.equal(rivals(no[0]!, '').counts, true); return Promise.resolve()
+})
+test('别的账号在收的时候，聊天照样开得成；换成同一个账号就不开；日志写明每个编号算没算，不写命令', async () => {
+  const b = await pc(); rival(`dws --profile c2-never-log:u2 event consume ${MSG[1]} --flatten`); await b.open('dm', 'group'); assert.match(b.logs(), /收钉钉消息的别的程序：4321 不算，是别的账号/); await b.stop()
+  rival(`dws --profile ${ME.corp_id}:${ME.user_id} event consume ${MSG[1]} --flatten`); await b.start(); assert.equal((await b.is('dm', 'failed')).why, '这台电脑上另一个程序已经在收'); assert.match(b.logs(), /别的程序：4321 算，是同一个账号/); for (const w of ['--flatten', 'c2-never-log', ME.user_id]) assert.ok(!b.logs().includes(w), w)
+})

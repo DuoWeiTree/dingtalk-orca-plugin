@@ -107,6 +107,10 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     judge(f: ((m: Sender) => string) | null): void { judge = f },
     get: (k: string): string => (db.prepare('SELECT v FROM meta WHERE k=?').get(k) as { v: string } | undefined)?.v ?? '',
     set(k: string, v: string): void { if (v) run('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, v); else run('DELETE FROM meta WHERE k=?', k) },
+    /** 主人自己在消息里的编号。核对过的才给，没认准就是空的。 */
+    self(): string { return this.get('me.ok') ? this.get('me') : '' },
+    /** 收到过的里面，用这个名字发言的有哪些编号，新的在前。 */
+    named: (name: string): string[] => (db.prepare("SELECT sender_id id FROM messages WHERE sender=? AND sender_id<>'' GROUP BY sender_id ORDER BY max(at) DESC LIMIT 20").all(name) as { id: string }[]).map((r) => r.id),
     /** 存一条事件。返回是不是新的；缺了要紧的字段，留下原文再抛错，以后还查得到。 */
     save(r: Rec): boolean { try { return whole(() => one(r)) } catch (e) { if (e instanceof Odd) { raw(str(r.type), str(r.event_id) || str(r.biz_id) || String(Date.now()), Date.now(), r); e.message += '，只留了原文' } throw e } },
     /** 存一批从聊天记录里翻出来的，返回一共几条、几条是新的。me：都是 @ 我的。want：私聊、群消息只开了一种时，另一种不存。 */

@@ -88,15 +88,15 @@ export const EVENTS = /** @type {const} */ ([
 export const MODES = /** @type {const} */ ([
   ['off', '默认', '平时', '不监听，最省内存', '不监听、最省内存，需要时让 AI 去查。', 'modeOff'], ['copilot', '副驾驶', '工作时', '监听并提醒，不动手', '监听全部事件，只提醒你、不自己动手。', 'modeCopilot'], ['auto', '全自动', '假期', '代你判断、回复和办事', '监听全部事件，自己判断、代你回复办事。', 'modeAuto']])
 /** 个人事件现在怎样，面板和网页都照这个说。at：login 没登录，choose 升级来的还没选 bot，stop 该监听却停着，off 默认，copilot、auto 正常开着。
- * failed 是要人处理的有几项；none 是全自动开着却一项都没收着；auth 是钉钉不让发，只提醒；others 是能换过去的 bot；pick 是下拉框里该选中的那一个。 @param {State} s @param {string} picked */
+ * failed 是要人处理的有几项；none 是全自动开着却一项都没收着；auth 是现在不能发，只提醒；others 是能换过去的 bot；pick 是下拉框里该选中的那一个。 @param {State} s @param {string} picked */
 export function modeOf(s, picked = '') {
   const h = s.halt, bots = s.rows.filter((r) => !r.gone), failed = s.events.filter((e) => e.on && e.status === 'failed').length, bad = s.events.filter((e) => e.status === 'failed').length, going = s.events.some((e) => e.status === 'on' || e.status === 'opening')
   const cur = s.modeBot?.id ?? '', others = bots.filter((r) => r.botId !== cur && !r.paused), best = [picked, h?.why === 'paused' ? '' : cur, s.modeLast].find((id) => id && bots.some((r) => r.botId === id && !(h?.why === 'paused' && id === cur))) ?? (others[0] ?? bots[0])?.botId ?? ''
   const mode = h && h.why !== 'choose' ? h.mode : s.mode, none = mode === 'auto' && !h && bad > 0 && !going
-  return { at: !s.login.who ? 'login' : h?.why === 'choose' ? 'choose' : h || none ? 'stop' : s.mode, mode, name: h?.name || s.modeBot?.name || '', halt: h, auth: h?.why === 'auth' || h?.why === 'denied', none, failed, bad, bots, others, pick: best }
+  return { at: !s.login.who ? 'login' : h?.why === 'choose' ? 'choose' : h || none ? 'stop' : s.mode, mode, name: h?.name || s.modeBot?.name || '', halt: h, auth: h?.why === 'auth' || h?.why === 'denied' || h?.why === 'self', none, failed, bad, bots, others, pick: best }
 }
 /** 停着的那一句。 @param {ReturnType<typeof modeOf>} m */
-export const stopped = (m) => (m.none ? `有 ${m.bad} 项事件没开成，全自动已暂停` : m.auth ? `${m.halt?.why === 'auth' ? '钉钉要你先授权' : '公司的钉钉不让这样做'}，全自动已暂停` : `「${m.name}」${m.halt?.why === 'gone' ? '已被删除' : '已暂停'}，${m.mode === 'auto' ? '全自动已暂停' : m.halt?.why === 'gone' ? '监听已暂停' : '提醒已暂停'}`)
+export const stopped = (m) => (m.none ? `有 ${m.bad} 项事件没开成，全自动已暂停` : m.auth ? `${m.halt?.why === 'auth' ? '钉钉要你先授权' : m.halt?.why === 'self' ? '还没认准哪些消息是你自己发的' : '公司的钉钉不让这样做'}，全自动已暂停` : `「${m.name}」${m.halt?.why === 'gone' ? '已被删除' : '已暂停'}，${m.mode === 'auto' ? '全自动已暂停' : m.halt?.why === 'gone' ? '监听已暂停' : '提醒已暂停'}`)
 
 // ---------- 下面的要在页面里用 ----------
 /** 只改有变化的地方：正在填的字、动画、鼠标停着的提示都不受影响。带 data-key 的按它对应。

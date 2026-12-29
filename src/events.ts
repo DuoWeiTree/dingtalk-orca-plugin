@@ -9,6 +9,7 @@ import type { Trouble } from './issues'
 import { listen, type Ended, type Listener } from './listen'
 import { NO_SCREEN, screen } from './open'
 import { explain, span, type Log } from './log'
+import { createMe } from './me'
 import { others } from './others'
 import type { Done, EventRow } from './protocol'
 import { createPilot, type Own } from './pilot'
@@ -31,6 +32,8 @@ export const isKind = (v: unknown): v is Kind => typeof v === 'string' && Object
 export const NOTHING: EventRow[] = ALL.map((id) => ({ id, status: 'off', on: false, why: '', lastAt: 0 }))
 const TAKEN = '这台电脑上另一个程序已经在收', OFFLINE = '连不上钉钉', AGAIN = '，会自动再试'
 /** 断开后往前多翻几分钟：断了不会马上知道。最多补这么多天。 */
+/** 编号没认准时，写给主人看的。 */
+const UNSURE = '还没认准哪些消息是你自己发的'
 const OVERLAP = 3 * MINUTE, FILL_DAYS = 7, DAY = 86400000
 /** 收着收着自己退出了，隔多久再开。连续好着 10 分钟就从头算。 */
 const DROPS = [1000, MINUTE / 2, 5 * MINUTE, 30 * MINUTE]
@@ -43,7 +46,7 @@ export type Mode = 'off' | 'copilot' | 'auto'
 export const MODE_NAMES: Record<Mode, string> = { off: '默认', copilot: '副驾驶', auto: '全自动' }
 export const isMode = (v: unknown): v is Mode => typeof v === 'string' && Object.hasOwn(MODE_NAMES, v)
 /** 该监听却没在办事的原因。paused：bot 暂停了，事件照收，先攒着；gone：bot 没了，已经停了；choose：从上一版升级来的，还没选过 bot，n 是原来开着几种；auth、denied：钉钉要先授权、公司不让，发不了，事件照收，只提醒。 */
-export type Halt = { why: 'paused' | 'gone' | 'choose' | 'auth' | 'denied'; mode: Mode; name: string; n: number }
+export type Halt = { why: 'paused' | 'gone' | 'choose' | 'auth' | 'denied' | 'self'; mode: Mode; name: string; n: number }
 export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void }) {
   const { log } = o, lanes = ALL.map((kind): Lane => ({ kind, name: `收${KINDS[kind].name}`, run: null, alone: false, up: false, upAt: 0, used: 0, tries: 0, until: 0, base: '', drops: 0, again: undefined, lost: undefined, settle: () => {}, halt: new AbortController() })), laneOf = (k: Kind): Lane => lanes[ALL.indexOf(k)]!
   let who: Account | null = null, box: Inbox | null = null, boxWhy = '', paused = false, dead = false, trimmed = 0
@@ -51,7 +54,10 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   const want = new Set<Kind>(), failed = new Map<Kind, Fail>(), asked = new Map<Kind, 'one' | 'all'>(), last = new Map<Kind, number>()
   /** 断开期间的聊天还没补上的。 */
   const gaps = new Map<Kind, { tries: number; next: number; why: string }>()
-  const profile = (): string[] => ['--profile', `${who!.corpId}:${who!.userId}`], names = (ks: Kind[]): string => ks.map((k) => KINDS[k].name).join('、')
+  const profile = (): string[] => ['--profile', `${who!.corpId}:${who!.userId}`]
+  /** 和自己抢着收的程序。看到的有变化才写日志，免得半分钟一句。 */
+  let judged = ''; const rivalsNow = async (): Promise<number[]> => { const x = await others(who ? `${who.corpId}:${who.userId}` : ''); if (x.each !== judged) { judged = x.each; if (x.each) log.say(`这台电脑上收钉钉消息的别的程序：${x.each}`) } return x.pids }
+  const names = (ks: Kind[]): string => ks.map((k) => KINDS[k].name).join('、')
   // 开、关、换账号，一次只做一件
   let line: Promise<unknown> = Promise.resolve()
   const turn = <T>(what: string, job: () => Promise<T>): Promise<T | undefined> => { const p = line.then(job).catch((e: unknown) => { log.say(`${what}时出错：${explain(e)}`); return undefined }); line = p; return p }
@@ -59,7 +65,9 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   let mode: Mode = 'off', bot: { id: string; name: string } | null = null
   /** 开着哪几种。切回默认以后也留着，下次进来照旧；「-」是一种都不要。 */
   const remember = (): void => { box?.set('kinds', [...want].join(',') || '-') }
-  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, own, send, sentId, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : ''), changed: () => changed(), onPaused: o.onPaused, gone: () => { void leave('gone') } })
+  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, own, send, sentId, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: () => { void leave('gone') } })
+  /** 哪些是主人自己发的。认准了，停着的全自动接着做。 */
+  const me = createMe({ log, box: () => box, who: () => who, ask, changed: () => { changed(); pilot.kick() } })
   function fail(k: Kind, why: string, x: Partial<Fail> = {}): void {
     if (failed.get(k)?.why !== why) log.say(`「${KINDS[k].name}」没开成：${why}`)
     failed.set(k, { why, hold: false, conflict: false, clear: 0, ...x }); const how = asked.get(k); if (x.hold && how && !(x.conflict && how === 'all')) { asked.delete(k); want.delete(k); remember() }
@@ -85,7 +93,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     for (const l of ls.filter((x) => x.until > now)) { l.used = SPENT; fail(l.kind, `${l.base}，${clock(l.until)} 会自动再试`); log.say(`${l.name}：dws 说 ${clock(l.until)} 以前别再试，先不开，到点再试 1 次`); later(l, l.until + 1000) }
     ls = ls.filter((l) => l.until <= now); if (!ls.length) return changed()
     if (ls.some((l) => CHAT.includes(l.kind))) {
-      let why = ''; try { let p = await others(); if (p.length) { await new Promise((r) => setTimeout(r, 500)); p = await others() } if (p.length) { why = TAKEN; log.say(`有别的程序在收钉钉消息，进程编号 ${p.join('、')}，先不开`) } } catch (e) { why = '没查成有没有别的程序在收，先不开'; log.say(`${why}：${explain(e)}`) } // 自己刚关掉的那个可能还没退干净，所以看到了要再看一次
+      let why = ''; try { let p = await rivalsNow(); if (p.length) { await new Promise((r) => setTimeout(r, 500)); p = await rivalsNow() } if (p.length) { why = TAKEN; log.say(`有别的程序在收钉钉消息，进程编号 ${p.join('、')}，先不开`) } } catch (e) { why = '没查成有没有别的程序在收，先不开'; log.say(`${why}：${explain(e)}`) } // 自己刚关掉的那个可能还没退干净，所以看到了要再看一次
       if (why) { for (const l of ls.filter((x) => CHAT.includes(x.kind))) fail(l.kind, why, { hold: true, conflict: true }); changed() }
     }
     let no = ''; const two = ls.filter((l) => wanted(l) && l.kind !== 'mail' && !l.alone && proven(l.kind)); if (two.length > 1 && o.cli() && !(no = await offline())) { const go = two.filter(wanted), cli = o.cli(); if (cli && go.length) { ls = ls.filter((l) => !go.includes(l)); await start(go, cli) } }
@@ -153,7 +161,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   function got(r: Rec): void {
     const key = String(r.type ?? ''), k = kindOf(key); if (k && !want.has(k)) return // 刚关掉的，那个 dws 还没退
     if (!box || !k) { log.say(`收到一种没要的事件：${key.slice(0, 60)}，没有存`); return }
-    try { const fresh = box.save(r); last.set(k, Date.now()); box.set(`last.${k}`, String(Date.now())); void work(); if (fresh) pilot.kick(); changed() } catch (e) { odd++; if (Date.now() - saidOdd > MINUTE) { saidOdd = Date.now(); log.say(`有事件没存下来，累计 ${odd} 条，这一条是 ${key}：${explain(e)}`) } }
+    try { const fresh = box.save(r); last.set(k, Date.now()); box.set(`last.${k}`, String(Date.now())); void work(); if (fresh) pilot.kick(); if (CHAT.includes(k) && !box.self() && r.sender === who?.name) void me.look(); changed() } catch (e) { odd++; if (Date.now() - saidOdd > MINUTE) { saidOdd = Date.now(); log.say(`有事件没存下来，累计 ${odd} 条，这一条是 ${key}：${explain(e)}`) } }
   }
   // ---------- 补断开期间的聊天 ----------
   /** 连上了：以前收过的，从上次收全的时候起补到现在；第一次开的，从现在算起。 */
@@ -169,11 +177,11 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   }
   async function fillOne(k: Kind, g: { tries: number; next: number; why: string }): Promise<void> {
     const ks = k === 'at' ? [k] : BOTH.filter((x) => gaps.has(x) && laneOf(x).up), name = names(ks), want1 = (single: boolean | null): boolean => k === 'at' || single === null || want.has(single ? 'dm' : 'group') // 私聊和群消息是一起翻出来的
-    const b = box!, stop = laneOf(k).halt.signal, me = k === 'at', t0 = Date.now(), done = Math.min(...ks.map((x) => Number(b.get(`done.${x}`)) || t0)), floor = t0 - FILL_DAYS * DAY; let from = Math.max(done - OVERLAP, floor), all = 0, fresh = 0; const begin = from
+    const b = box!, stop = laneOf(k).halt.signal, at = k === 'at', t0 = Date.now(), done = Math.min(...ks.map((x) => Number(b.get(`done.${x}`)) || t0)), floor = t0 - FILL_DAYS * DAY; let from = Math.max(done - OVERLAP, floor), all = 0, fresh = 0; const begin = from
     if (done < floor) { for (const x of ks) b.set(`from.${x}`, String(floor)); log.say(`「${name}」停了 ${span(t0 - done)}，只补最近 ${FILL_DAYS} 天`) }
     try {
-      if (!b.get('me')) await mine(t0 - FILL_DAYS * DAY, t0).catch((e: unknown) => log.say(`查主人自己的编号没成，补的时候先按名字认：${explain(e)}`))
-      while (from < t0) { const to = Math.min(from + DAY, t0), n = await page(b, me, from, to, stop, want1); all += n.all; fresh += n.fresh; if (stop.aborted) return; for (const x of ks) b.set(`done.${x}`, String(to)); from = to }
+      if (me.due()) await me.look()
+      while (from < t0) { const to = Math.min(from + DAY, t0), n = await page(b, at, from, to, stop, want1); all += n.all; fresh += n.fresh; if (stop.aborted) return; for (const x of ks) b.set(`done.${x}`, String(to)); from = to }
       if (gaps.get(k) === g) for (const x of ks) gaps.delete(x); pilot.kick(); log.say(`补「${name}」断开期间的：${span(t0 - begin)}里有 ${all} 条，新的 ${fresh} 条，用了 ${Date.now() - t0}ms${g.tries ? `，第 ${g.tries + 1} 次才成` : ''}`); if (g.why) changed()
     } catch (e) { if (stop.aborted) return; const wait = [1, 5, 30][Math.min(2, g.tries++)]!; g.next = Date.now() + wait * MINUTE; g.why = (e as Error).message; log.say(`补「${name}」断开期间的，没成：${explain(e)}，${wait} 分钟后再试`); changed() }
   }
@@ -217,13 +225,16 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     } finally { rmSync(cwd, { recursive: true, force: true }) }
   }
   // ---------- 主人自己发出去的 ----------
-  /** 主人自己在这段时间发出去的，按编号查。不用 dws 的 +search-msg：它在通讯录里核对不上这个人时，会把结果全丢掉，还照样说成功。顺便认出主人在消息里的编号，补聊天时好把自己发的去掉。 */
-  async function mine(from: number, to: number): Promise<Own[]> {
-    const b = box, w = who; if (!b || !w) throw new Error('停下来了'); const args = ['chat', 'message', 'search-advanced', '--user', w.userId, '--start', `${beijing(from)}+08:00`, '--end', `${beijing(to + 999)}+08:00`, '--limit', '100', '--page-all', '-f', 'json'], { x, line } = await ask(args)
+  /** 查主人在这段时间发出去的。不用 dws 的 +search-msg：它在通讯录里核对不上这个人时，会把结果全丢掉，还照样说成功。回来的里面会混着别人和群机器人发的，用之前要按编号挑。 */
+  async function search(from: number, to: number): Promise<Own[]> {
+    const w = who; if (!box || !w) throw new Error('停下来了'); const args = ['chat', 'message', 'search-advanced', '--user', w.userId, '--start', `${beijing(from)}+08:00`, '--end', `${beijing(to + 999)}+08:00`, '--limit', '100', '--page-all', '-f', 'json'], { x, line } = await ask(args)
     const list = (x.result as Rec | undefined)?.conversationMessagesList; if (!Array.isArray(list)) throw new Error(`${line}，回应里没有消息`); const p = x.paging as Rec | undefined; if (p?.complete === false) log.say(`查主人发出去的，只查到一部分：${text(p.stopReason)}`)
-    const all = (list as Rec[]).flatMap((c) => (Array.isArray(c.messages) ? c.messages as Rec[] : []).map((m): Own => ({ id: text(m.openMessageId, m.messageId), at: fromBeijing(text(m.createTime).slice(0, 19)), conv: text(c.openConversationId, m.openConversationId), title: text(c.title, m.conversationTitle), senderId: text(m.senderOpenDingTalkId, m.senderId), ai: byAi(m) }))).filter((m) => m.id)
-    let me = b.get('me'); const ids = new Set(all.map((m) => m.senderId).filter(Boolean)); if (!me && ids.size > 1) throw new Error(`${line}，回来的不止一个人发的，分不清哪些是主人的`)
-    if (!me && ids.size && box === b) { [me = ''] = ids; log.hideId(me); b.set('me', me); log.say('认出主人在消息里的编号了') } return all.filter((m) => !me || !m.senderId || m.senderId === me)
+    return (list as Rec[]).flatMap((c) => (Array.isArray(c.messages) ? c.messages as Rec[] : []).map((m): Own => ({ id: text(m.openMessageId, m.messageId), at: fromBeijing(text(m.createTime).slice(0, 19)), conv: text(c.openConversationId, m.openConversationId), title: text(c.title, m.conversationTitle), senderId: text(m.senderOpenDingTalkId, m.senderId), ai: byAi(m) }))).filter((m) => m.id)
+  }
+  /** 其中真是主人自己发的。编号还没认准就不去对，等认准了从上次对到的地方接着对。 */
+  async function mine(from: number, to: number): Promise<Own[]> {
+    if (me.due()) await me.look(); const id = box?.self(); if (!id) throw new Error(UNSURE)
+    const all = await search(from, to), some = all.filter((m) => m.senderId === id); if (all.length > some.length) log.say(`查主人发出去的，回来 ${all.length} 条，有 ${all.length - some.length} 条是别人或机器人发的，不算`); return some
   }
   /** 主人自己发出去的，带着有没有 AI 标记。查的结果里可能没带标记，没带的再按编号查一次。 */
   async function own(from: number, to: number): Promise<Own[]> {
@@ -267,7 +278,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   function trim(): void { const x = o.limits(); if (!x || !box) return; trimmed = Date.now(); box.trim(x.personalDays) }
   async function enter(w: Account): Promise<void> {
     boxWhy = ''; try { box = await openInbox(inboxDir(w.corpId, w.userId), { name: w.name, org: w.org }, log); trim() } catch (e) { boxWhy = `存个人事件的文件打不开：${(e as Error).message}`; log.say(`存个人事件的文件打不开：${explain(e)}`); throw new Error(boxWhy, { cause: e }) }
-    old(box); for (const k of ALL) { const t = Number(box.get(`last.${k}`)); if (t) last.set(k, t) } const me = box.get('me'); if (me) log.hideId(me)
+    old(box); for (const k of ALL) { const t = Number(box.get(`last.${k}`)); if (t) last.set(k, t) } const id = box.get('me'); if (id) log.hideId(id)
   }
   /** 0.2.0 只收不处理，现在要有 bot 才收。原来开着的：停下，记着是哪几种；「钉钉消息」拆成私聊和群消息，记着的各抄一份。存下的不动。 */
   function old(b: Inbox): void {
@@ -279,7 +290,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   /** 照记着的来：不是默认就接着收、接着交。 */
   function resume(b: Inbox): void {
     const x = b.get('mode'); if (!isMode(x) || x === 'off') return; const y = picked(b); if (!y) { b.set('mode', ''); b.set('need', 'choose'); log.say('没有记着交给哪个 bot，不监听'); return }
-    mode = x; bot = y; const k = b.get('kinds'); for (const one of k ? k.split(',') : ALL) if (isKind(one)) want.add(one); log.say(`个人事件：${MODE_NAMES[x]}，交给「${y.name}」，开着 ${names([...want]) || '（一种都没开）'}`); pilot.start(b, y, who!.name, x)
+    mode = x; bot = y; const k = b.get('kinds'); for (const one of k ? k.split(',') : ALL) if (isKind(one)) want.add(one); log.say(`个人事件：${MODE_NAMES[x]}，交给「${y.name}」，开着 ${names([...want]) || '（一种都没开）'}`); pilot.start(b, y, who!.name, x); void me.look()
   }
   /** 回到默认：都停下。哪几种开着留着，下次照旧。gone：bot 没了，不是人点的。 */
   const leave = (need: '' | 'gone'): Promise<unknown> => turn('停止监听', async () => {
@@ -290,7 +301,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   const tick = setInterval(() => {
     if (dead || !box) return
     try { for (const k of CHAT) if (laneOf(k).up && !gaps.has(k)) box.set(`done.${k}`, String(Date.now())); if (Date.now() - trimmed > DAY / 4) trim() } catch (e) { log.say(`个人事件的数据库写不进去：${explain(e)}`) }
-    void fillAll(); void work(); void neighbours()
+    void fillAll(); void work(); void neighbours(); if (mode !== 'off' && !paused && me.due()) void me.look()
   }, MINUTE / 2); tick.unref?.()
   /** 别的程序：没开成的，看它停了没有；开着的，隔两分钟看有没有后来的，看到了就半分钟看一次，等它停。只提醒，不停自己。 */
   let scanning = false, rival = 0, seen = 0
@@ -298,7 +309,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     const stuck = [...failed].filter(([, f]) => f.conflict), up = CHAT.some((k) => laneOf(k).up); if (!up) rival = 0; const due = up && (rival > 0 || Date.now() - seen > 2 * MINUTE - 1000)
     if ((!stuck.length && !due) || scanning || paused) return; scanning = true
     try {
-      const p = await others(), n = p.length; if (due) { seen = Date.now(); const was = rival; rival = n ? rival + 1 : 0; if (!was && n) log.say(`正在收的时候，发现别的程序也在收钉钉消息，进程编号 ${p.join('、')}`); if (was && !n) log.say('别的程序不收了'); if (!was !== !rival) changed() }
+      const p = await rivalsNow(), n = p.length; if (due) { seen = Date.now(); const was = rival; rival = n ? rival + 1 : 0; if (!was && n) log.say(`正在收的时候，发现别的程序也在收钉钉消息，进程编号 ${p.join('、')}`); if (was && !n) log.say('别的程序不收了'); if (!was !== !rival) changed() }
       let go = false; for (const [k, f] of stuck) { if (n) { f.clear = 0; continue } if (++f.clear < 2) continue; if (failed.get(k) === f) failed.delete(k); go ||= want.has(k) } if (go) { log.say('别的程序不收了，自动打开'); void turn('自动打开', () => open(CHAT.map(laneOf).filter((l) => !l.up))) } if (stuck.length && !n) changed()
     } catch (e) { log.say(`看别的程序还在不在收时出错：${explain(e)}`) } finally { scanning = false }
   }
@@ -318,7 +329,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     /** 想开着、却没在收的，和没补上的。刚点就没开成的不算：那一行自己写着。 */
     troubles(): Trouble[] {
       const x = (k: Kind, key: string, badge: string, msg: string, act: Trouble['act']): Trouble => ({ key: `event.${k}${key}`, source: KINDS[k].name, level: badge === '没开成' ? 'danger' : 'warning', badge, msg, act, botId: '', id: '' })
-      return [...(box?.get('need') ? [{ ...x('dm', '', '没在监听', box.get('need') === 'gone' ? '监听用的 bot 不在了，请重新选一个' : '监听要先选一个 bot', 'events'), key: 'event.need', source: '个人事件', level: 'warning' as const }] : []), ...(mode === 'auto' && box?.get('auth') ? [{ ...x('dm', '', '已暂停', `${authSays(box.get('auth'))}，全自动已暂停，先只提醒你`, 'events'), key: 'event.auth', source: '全自动', level: 'danger' as const }] : []), ...pilot.troubles(), ...(boxWhy ? [x('dm', '.file', '没开成', boxWhy, 'events')] : []), ...[...failed].filter(([k]) => want.has(k)).map(([k, f]) => x(k, '', '没开成', f.why === TAKEN ? `${TAKEN}，请关闭后再试。` : f.why, 'events')), ...(rival ? [x(CHAT.find((k) => laneOf(k).up) ?? 'dm', '.rival', '收不全', '这台电脑上另一个程序也在收，两边都可能收不全', '')] : []), ...[...gaps].filter(([, g]) => g.why).map(([k]) => x(k, '.gap', '没补上', '断开期间的消息还没补上，会自动再试', ''))]
+      return [...(box?.get('need') ? [{ ...x('dm', '', '没在监听', box.get('need') === 'gone' ? '监听用的 bot 不在了，请重新选一个' : '监听要先选一个 bot', 'events'), key: 'event.need', source: '个人事件', level: 'warning' as const }] : []), ...(mode === 'auto' && box?.get('auth') ? [{ ...x('dm', '', '已暂停', `${authSays(box.get('auth'))}，全自动已暂停，先只提醒你`, 'events'), key: 'event.auth', source: '全自动', level: 'danger' as const }] : mode === 'auto' && box && !box.self() ? [{ ...x('dm', '', '已暂停', `${UNSURE}，全自动已暂停，先只提醒你`, 'events'), key: 'event.self', source: '全自动', level: 'danger' as const }] : []), ...pilot.troubles(), ...(boxWhy ? [x('dm', '.file', '没开成', boxWhy, 'events')] : []), ...[...failed].filter(([k]) => want.has(k)).map(([k, f]) => x(k, '', '没开成', f.why === TAKEN ? `${TAKEN}，请关闭后再试。` : f.why, 'events')), ...(rival ? [x(CHAT.find((k) => laneOf(k).up) ?? 'dm', '.rival', '收不全', '这台电脑上另一个程序也在收，两边都可能收不全', '')] : []), ...[...gaps].filter(([, g]) => g.why).map(([k]) => x(k, '.gap', '没补上', '断开期间的消息还没补上，会自动再试', ''))]
     },
     /** 现在登录着的是谁。换了人，先停原来的，再开新的那个人自己的。 */
     account(w: Account | null): void {
@@ -331,27 +342,27 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     /** 现在是哪一种，交给哪个 bot；last 是最近一次选的 bot。 */
     now: (): { mode: Mode; bot: { id: string; name: string } | null; last: string; halt: Halt | null } => {
       const x = bot && o.bot(bot.id), last = box && picked(box), need = box?.get('need'), was = box?.get('was'), halt = (why: Halt['why'], m: unknown, name = '', n = 0): Halt => ({ why, mode: isMode(m) && m !== 'off' ? m : 'copilot', name, n })
-      return { mode, bot: bot && { id: bot.id, name: x?.name ?? bot.name }, last: last?.id ?? '', halt: x?.paused ? halt('paused', mode, x.name) : need === 'gone' ? halt('gone', was, last?.name) : need ? halt('choose', '', '', (box!.get('kinds') || '-').split(',').filter(isKind).length) : mode === 'auto' && box?.get('auth') ? halt(box.get('auth') === DENIED ? 'denied' : 'auth', mode, x?.name ?? bot?.name) : null }
+      return { mode, bot: bot && { id: bot.id, name: x?.name ?? bot.name }, last: last?.id ?? '', halt: x?.paused ? halt('paused', mode, x.name) : need === 'gone' ? halt('gone', was, last?.name) : need ? halt('choose', '', '', (box!.get('kinds') || '-').split(',').filter(isKind).length) : mode === 'auto' && box?.get('auth') ? halt(box.get('auth') === DENIED ? 'denied' : 'auth', mode, x?.name ?? bot?.name) : mode === 'auto' && box && !box.self() ? halt('self', mode, x?.name ?? bot?.name) : null }
     },
     /** 换一种。副驾驶和全自动必须有 bot；已经开着时也用来换 bot。换成全自动要主人确认过。 */
     async choose(to: Mode, b: { id: string; name: string } | null, agreed = false): Promise<Done> {
       const off = !!box?.get('need') || !!(bot && o.bot(bot.id)?.paused); if (!who) return no('请先登录钉钉'); if (to !== 'auto') pilot.quiet(true) // 马上不再发，不等前面排着的做完
       if (to === 'off') { await leave(''); return mode === 'off' ? { ok: true, message: off ? '已回到「默认」模式' : '个人事件已切回「默认」' } : no('没成，请看日志') }
-      if (!b) { pilot.quiet(false); return no('请先选一个 bot') } if (mode === to && bot?.id === b.id) { if (to !== 'auto' || !box?.get('auth')) return { ok: true, message: '' }; const m = await probe(); return { ok: true, message: m || '授权好了，全自动已恢复' } } if (to === 'auto' && !agreed) return no('全自动要先确认'); const from = mode, need = box?.get('need')
-      const me = who, r = await turn('开始监听', async () => {
-        if (who !== me || dead) return ''; if (!box) try { await enter(me) } catch (e) { return (e as Error).message }
+      if (!b) { pilot.quiet(false); return no('请先选一个 bot') } if (mode === to && bot?.id === b.id) { if (to !== 'auto' || !box) return { ok: true, message: '' }; if (!box.get('auth')) { if (box.self()) return { ok: true, message: '' }; return { ok: true, message: await me.look(true) ? '认准了，全自动已恢复' : `${UNSURE}，会接着认` } } const m = await probe(); return { ok: true, message: m || '授权好了，全自动已恢复' } } if (to === 'auto' && !agreed) return no('全自动要先确认'); const from = mode, need = box?.get('need')
+      const now = who, r = await turn('开始监听', async () => {
+        if (who !== now || dead) return ''; if (!box) try { await enter(now) } catch (e) { return (e as Error).message }
         const was = mode, before = want.size; if (was !== 'off') await pilot.stop('swap', bot?.id === b.id); box!.set('mode', to); box!.set('bot', JSON.stringify(b)); box!.set('need', ''); log.say(`个人事件：${was === 'off' ? '开始' : was === to ? '换 bot，' : `从${MODE_NAMES[was]}换成`}${MODE_NAMES[to]}，交给「${b.name}」`)
         if (was === 'off') { want.clear(); if (need !== 'gone') box!.pending.clear() } resume(box!); if (was !== 'off') return ''; if (!box!.get('kinds')) remember(); for (const k of want) asked.set(k, 'all'); log.say(`开着 ${want.size} 种${before ? `，原来 ${before} 种` : ''}`); changed(); void turn('都打开', () => open(lanes)).then(changed); return ''
       }); changed(); o.moved(); if (r === undefined || r) { pilot.quiet(false); return no(r || '没成，请看日志') }
-      if (to === 'auto' && box?.get('auth')) { const m = await probe(); if (m) return { ok: true, message: m } } const name = `「${MODE_NAMES[to]}」`; return { ok: true, message: need === 'choose' && to === 'copilot' ? `已按${name}恢复（${b.name}）` : off ? `已改由「${b.name}」继续` : from === to ? `已换给「${b.name}」` : to === 'auto' ? `已开启${name}（${b.name}）` : from === 'auto' ? `已结束全自动，切回${name}` : `已切为${name}（${b.name}）` }
+      if (to === 'auto' && box?.get('auth')) { const m = await probe(); if (m) return { ok: true, message: m } } if (to === 'auto' && box && !box.self() && !await me.look()) return { ok: true, message: `${UNSURE}，先只提醒你` }; const name = `「${MODE_NAMES[to]}」`; return { ok: true, message: need === 'choose' && to === 'copilot' ? `已按${name}恢复（${b.name}）` : off ? `已改由「${b.name}」继续` : from === to ? `已换给「${b.name}」` : to === 'auto' ? `已开启${name}（${b.name}）` : from === 'auto' ? `已结束全自动，切回${name}` : `已切为${name}（${b.name}）` }
     },
     /** bot 有变化：暂停了、恢复了、删了。 */
     botsChanged: (): void => pilot.kick(), robotSays: (text: string): void => pilot.robotSays(text),
     /** 点了一个开关。只管开始，结果看 rows：开着要等钉钉回应，不让界面等。 */
     set(k: Kind, on: boolean): Done {
-      if (!who) return no('请先登录钉钉'); if (mode === 'off') return no('要先选副驾驶或全自动'); const me = who; log.say(`「${KINDS[k].name}」：点了${on ? '打开' : '关闭'}`); failed.delete(k); laneOf(k).used = laneOf(k).drops = 0; if (!on) laneOf(k).tries = 0; if (on) { want.add(k); asked.set(k, 'one') } else { want.delete(k); asked.delete(k); gaps.delete(k) }
+      if (!who) return no('请先登录钉钉'); if (mode === 'off') return no('要先选副驾驶或全自动'); const now = who; log.say(`「${KINDS[k].name}」：点了${on ? '打开' : '关闭'}`); failed.delete(k); laneOf(k).used = laneOf(k).drops = 0; if (!on) laneOf(k).tries = 0; if (on) { want.add(k); asked.set(k, 'one') } else { want.delete(k); asked.delete(k); gaps.delete(k) }
       void turn(on ? '打开' : '关闭', async () => {
-        if (who !== me || dead) return; if (!box) try { await enter(me) } catch (e) { fail(k, (e as Error).message, { hold: true }); return }
+        if (who !== now || dead) return; if (!box) try { await enter(now) } catch (e) { fail(k, (e as Error).message, { hold: true }); return }
         remember(); if (!on) box!.set(`from.${k}`, ''); if (!on && CHAT.includes(k)) box!.set(`done.${k}`, ''); if (on) await open([laneOf(k)]); else await off(laneOf(k))
       }).then(changed); changed(); return { ok: true, message: '' }
     },
