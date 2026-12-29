@@ -1,15 +1,15 @@
 // 本人收到的消息、邮件、日程这些，存在这台电脑上。每个钉钉账号一个文件夹：一个数据库、附件，和写明是谁的小文件。只有本人能读。
 import { createHash } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
+import { userHome } from '../home'
 import { explain, type Log } from '../log'
 import { writePrivate } from './files'
 import { CHANGES, find, type Ask, type Found } from './find'
 import { createPending, type Sort } from './pending'
 /** 所有账号的都在这下面。放在 dws 自己的文件夹旁边，它登录、退出、升级都不会动这里。 */
-export const inboxRoot = (): string => path.join(process.env.DWS_CONFIG_DIR || path.join(process.env.HOME || homedir(), '.dws'), 'orca-dingtalk')
+export const inboxRoot = (): string => path.join(process.env.DWS_CONFIG_DIR || path.join(userHome(), '.dws'), 'orca-dingtalk')
 const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
 export const inboxDir = (corpId: string, userId: string): string => path.join(inboxRoot(), hash(`${corpId}:${userId}`))
 const DB = 'inbox.db', VERSION = 1, DAY = 86400000

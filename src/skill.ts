@@ -1,15 +1,15 @@
 // 给 bot 的小技能 orca-dingtalk：告诉它找聊天、邮件、日程这些先问本机。源文件在插件自己的文件夹里，每次启动照这一版换新；再放进共用的技能文件夹。
 // 放在哪、什么时候放，都只在这个文件里定。只管叫 orca-dingtalk 的那一个，而且认得出是自己放的才动。
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
+import { userHome } from './home'
 import { explain, type Log } from './log'
 import type { Trouble } from './issues'
 import { writePrivate } from './store/files'
 export const SKILL = 'orca-dingtalk'
 const WIN = process.platform === 'win32', FILE = 'SKILL.md', MARK = '<!-- 由钉钉插件放在这里，会自动换新，请不要改 -->'
 /** 各家智能体共用的技能文件夹，和 dws 装技能的地方一样。没有 .claude 的电脑不替它建。 */
-const places = (): string[] => { const h = process.env.HOME || homedir(); return [path.join(h, '.agents', 'skills'), ...(existsSync(path.join(h, '.claude')) ? [path.join(h, '.claude', 'skills')] : [])] }
+const places = (): string[] => { const h = userHome(); return [path.join(h, '.agents', 'skills'), ...(existsSync(path.join(h, '.claude')) ? [path.join(h, '.claude', 'skills')] : [])] }
 export const skillText = (conf: string, win = WIN): string => `---
 name: ${SKILL}
 description: 查主人在钉钉里的聊天、邮件、日程、审批、待办、会议，先问本机，又快又能只取新的。Use when 主人问「我和某某聊了什么」「群里说了什么」「有没有新邮件」「谁 @ 我」这类；本机没有的再用 dws。

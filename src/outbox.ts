@@ -2,8 +2,8 @@
 import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import path from 'node:path'
+import { userHome } from './home'
 /** 以钉钉官方文档为准：「上传媒体文件」写了大小和能上传的格式，「消息发送与接收类型」写了文件消息支持的格式。两边都写了的才发。 */
 export const SEND_MAX_MB = 20, IMAGES = ['jpg', 'jpeg', 'png', 'gif', 'bmp'], DOCS = ['pdf', 'doc', 'docx', 'xlsx', 'zip', 'rar'], FILES_AT_ONCE = 5
 export const CAN_SEND = `图片（${IMAGES.join('、')}）和文件（${DOCS.join('、')}），每个最大 ${SEND_MAX_MB} MB，一次最多 ${FILES_AT_ONCE} 个`
@@ -25,7 +25,7 @@ export type Picked = { ok: true; rel: string; name: string; ext: string; image: 
 const OUTSIDE = '它不在这个 bot 自己的文件夹里，按规定不能发', inside = (rel: string): boolean => !!rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
 const mb = (n: number): string => `${(n / 1048576).toFixed(1)} MB`
 export async function pickFile(folder: string, asked: string): Promise<Picked> {
-  const want = path.resolve(folder, asked.replace(/^~(?=[\\/])/, homedir())), base = await realpath(folder), name = path.basename(want); let rel = path.relative(folder, want)
+  const want = path.resolve(folder, asked.replace(/^~(?=[\\/])/, userHome())), base = await realpath(folder), name = path.basename(want); let rel = path.relative(folder, want)
   const no = (why: string): Picked => ({ ok: false, rel, name, why })
   let real: string; try { real = await realpath(want) } catch (e) {
     const code = (e as NodeJS.ErrnoException).code ?? '', out = !inside(rel) && !inside(path.relative(base, want)); return no(out ? OUTSIDE : code === 'ENOENT' || code === 'ENOTDIR' ? '没有找到这个文件' : `文件打不开（${code}）`) // 在外面的不说有没有，免得被拿来试探

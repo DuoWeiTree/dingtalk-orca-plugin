@@ -2,24 +2,24 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
 import type { Options } from './fields'
+import { userHome } from './home'
 import { explain, type Log } from './log'
 import { command, whole } from './shell'
+import { fromZip } from './unzip'
 const WIN = process.platform === 'win32', NAMES = WIN ? ['dws.exe', 'dws.cmd'] : ['dws'], unzip = promisify(gunzip)
-const home = (): string => process.env.HOME || homedir()
-/** 官方安装脚本的默认位置。Orca 启动 bot 时会到这里找程序。 */
-export const defaultPlace = (): string => path.join(home(), '.local', 'bin', NAMES[0]!)
+/** 官方安装脚本的默认位置。Orca 启动时会把这个文件夹放进 PATH（Windows 也是），所以 bot 直接敲 dws 就找得到。 */
+export const defaultPlace = (): string => path.join(userHome(), '.local', 'bin', NAMES[0]!)
 const usable = (f: string): boolean => { try { accessSync(f, constants.X_OK); return statSync(f).isFile() } catch { return false } } // 找不到是正常情况，由调用的人统一说
 /** 设置里写了的 → 能直接运行的 → 默认位置 → 常见的 npm 位置（Orca 不一定把它们传给插件）。 */
 export function findDws(custom: string): string | null {
   if (custom) return usable(custom) ? custom : null
-  const nvm = path.join(home(), '.nvm', 'versions', 'node'); let versions: string[] = []
+  const nvm = path.join(userHome(), '.nvm', 'versions', 'node'); let versions: string[] = []
   try { versions = existsSync(nvm) ? readdirSync(nvm).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })) : [] } catch { /* 读不了就当没有，还有别的地方可找 */ }
-  const dirs = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), path.dirname(defaultPlace()), ...versions.map((v) => path.join(nvm, v, 'bin')), ...['.npm-global/bin', '.volta/bin', '.local/share/pnpm', 'Library/pnpm'].map((d) => path.join(home(), d)), ...(WIN ? [path.join(home(), 'AppData', 'Roaming', 'npm')] : ['/usr/local/bin', '/opt/homebrew/bin'])]
+  const dirs = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), path.dirname(defaultPlace()), ...versions.map((v) => path.join(nvm, v, 'bin')), ...['.npm-global/bin', '.volta/bin', '.local/share/pnpm', 'Library/pnpm'].map((d) => path.join(userHome(), d)), ...(WIN ? [path.join(userHome(), 'AppData', 'Roaming', 'npm')] : ['/usr/local/bin', '/opt/homebrew/bin'])]
   return dirs.flatMap((d) => NAMES.map((n) => path.join(d, n))).find(usable) ?? null
 }
 export type Ran = { code: number | null; signal: string | null; out: string; err: string; bad?: Error; ms: number }
@@ -57,10 +57,10 @@ export const reason = (r: Ran): string => errorOf(r).message
 /** 连不上网，和「网站回了错误」要分开：处理办法不一样。 */
 export class Offline extends Error {}
 /** 从 tar 里取一个文件。只认普通文件，名字对得上才要。 */
-function untar(b: Buffer, want: (name: string) => boolean): Buffer | null {
+function untar(b: Buffer, want: (name: string) => boolean): { name: string; body: Buffer } | null {
   for (let at = 0; at + 512 <= b.length;) {
     const text = (from: number, n: number): string => b.toString('utf8', at + from, at + from + n).split('\0')[0]!.trim(), name = text(0, 100), size = parseInt(text(124, 12), 8); if (!name || !Number.isFinite(size)) return null
-    if (['', '0'].includes(text(156, 1)) && want(name)) return b.subarray(at + 512, at + 512 + size)
+    if (['', '0'].includes(text(156, 1)) && want(name)) return { name, body: b.subarray(at + 512, at + 512 + size) }
     at += 512 + Math.ceil(size / 512) * 512
   }
   return null
@@ -77,6 +77,15 @@ async function get(url: string, timeoutMs: number, what: string, log: Log, stop:
     }
   }
 }
+/** 从下载的包里取出登录工具。外面一层是 npm 的包；里面一层 Windows 是 zip，Linux 和 macOS 是 tar.gz。 */
+export async function takeOut(pack: Buffer, file: string, log: Log): Promise<Buffer> {
+  const t0 = Date.now(), NONE = '下载的包里没有登录工具'; let from = '安装包'
+  try {
+    const inner = untar(await unzip(pack), (n) => /^package\/assets\/[^/]+\.(tar\.gz|zip)$/.test(n)); if (!inner) throw new Error(NONE, { cause: new Error('没有 assets 里的 zip 或 tar.gz') })
+    from = `${path.posix.basename(inner.name)}（${inner.body.length} 字节）`; const want = (n: string): boolean => path.posix.normalize(n) === file, got = inner.name.endsWith('.zip') ? await fromZip(inner.body, want) : untar(await unzip(inner.body), want); if (!got) throw new Error(NONE, { cause: new Error(`里面没有 ${file}`) })
+    log.say(`取出登录工具成功：从 ${from}里取出 ${file}，${got.body.length} 字节，${Date.now() - t0}ms`); return got.body
+  } catch (e) { log.say(`取出登录工具失败：${from}，${Date.now() - t0}ms，${explain(e)}`); throw e }
+}
 /** 从国内镜像下载，核对校验值，放到默认位置。那里已经有东西就不动，免得盖掉别人的。 */
 export async function installDws(options: Options, log: Log, stop: AbortSignal): Promise<string> {
   const place = defaultPlace(), t0 = Date.now(); if (existsSync(place)) throw new Error(`${place} 已经有一份，但运行不了`)
@@ -84,7 +93,7 @@ export async function installDws(options: Options, log: Log, stop: AbortSignal):
   const { tarball = '', integrity = '' } = meta.dist ?? {}; if (!/^https:\/\//.test(tarball) && !tarball.startsWith(options.npmBase)) throw new Error('下载地址不对')
   const pack = await get(tarball, 180000, '下载登录工具', log, stop), [algo, want] = [integrity.slice(0, integrity.indexOf('-')), integrity.slice(integrity.indexOf('-') + 1)]
   if (algo !== 'sha512' || createHash(algo).update(pack).digest('base64') !== want) throw new Error('下载的登录工具校验不对，没有使用')
-  const inner = untar(await unzip(pack), (n) => /^package\/assets\/[^/]+\.tar\.gz$/.test(n)), bin = inner && untar(await unzip(inner), (n) => path.posix.normalize(n) === NAMES[0]); if (!bin) throw new Error('下载的包里没有登录工具')
+  const bin = await takeOut(pack, NAMES[0]!, log)
   if (stop.aborted) throw new Error('取消了')
   const tmp = `${place}.${process.pid}.tmp`; mkdirSync(path.dirname(place), { recursive: true })
   try { writeFileSync(tmp, bin, { mode: 0o755 }); renameSync(tmp, place) } catch (e) { rmSync(tmp, { force: true }); throw e }
@@ -95,7 +104,7 @@ export async function installDws(options: Options, log: Log, stop: AbortSignal):
 /** bot 用钉钉要的技能。一个钉钉技能都没有时才装，免得盖掉别人改过的。装不成不影响登录。 */
 export async function installSkills(cli: string, log: Log): Promise<void> {
   try {
-    const have = [path.join(home(), '.agents', 'skills'), path.join(home(), '.claude', 'skills')].flatMap((d) => (existsSync(d) ? readdirSync(d) : [])).filter((n) => n.startsWith('dingtalk-')).length
+    const have = [path.join(userHome(), '.agents', 'skills'), path.join(userHome(), '.claude', 'skills')].flatMap((d) => (existsSync(d) ? readdirSync(d) : [])).filter((n) => n.startsWith('dingtalk-')).length
     if (have) { log.say(`钉钉技能本来就有（${have} 个），不再装`); return }
     const args = ['skill', 'setup', '--yes'], r = await runDws(cli, args, 60000).done; log.say(`装钉钉技能${r.code === 0 ? '成功' : '失败'}：${how(cli, args, r)}${r.code === 0 ? '' : `，它说：${reason(r)}`}`)
   } catch (e) { log.say(`装钉钉技能失败：${explain(e)}`) }

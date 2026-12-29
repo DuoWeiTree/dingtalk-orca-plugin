@@ -3,6 +3,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs
 import { homedir } from 'node:os'
 import path from 'node:path'
 
+/** 用户文件夹。全插件只从这里取。Windows 上不看 HOME：Orca 和 dws 都不看，有人设过的话两边会对不上。别的系统先看 HOME。 */
+export const userHome = (win = process.platform === 'win32', env: NodeJS.ProcessEnv = process.env, system = homedir): string => (!win && env.HOME) || system()
 export const HOME_ENV = 'DINGTALK_ORCA_HOME'
 export type Home = { root: string; config: string; data: string; logs: string; /** 上次启动的记录，用来说清为什么重启。 */ run: string; /** 最近的问题。 */ issues: string; /** bot 来查要用的地址和口令，每次启动换新，停了就删。 */ ask: string; /** 小技能的源文件。 */ skill: string }
 
@@ -10,7 +12,7 @@ export type Home = { root: string; config: string; data: string; logs: string; /
 export function homePaths(env: NodeJS.ProcessEnv = process.env): Home {
   const custom = env[HOME_ENV]?.trim()
   if (custom && !path.isAbsolute(custom)) throw new Error(`环境变量 ${HOME_ENV} 要写完整路径，现在是「${custom}」`)
-  const root = custom || path.join(homedir(), '.dingtalk-orca')
+  const root = custom || path.join(userHome(), '.dingtalk-orca')
   return { root, config: path.join(root, 'config.json'), data: path.join(root, 'data'), logs: path.join(root, 'logs'), run: path.join(root, 'last-run.json'), issues: path.join(root, 'issues.json'), ask: path.join(root, 'ask.conf'), skill: path.join(root, 'skill') }
 }
 /** 建好目录，权限只给本人。返回做过的调整，给日志用。 */

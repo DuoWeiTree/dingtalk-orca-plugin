@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
-import { gzipSync } from 'node:zlib'
+import { crc32, deflateRawSync, gzipSync } from 'node:zlib'
 import { tmp } from './help'
 export const CODE = 'NEVER-LOGGED', ME = { corp_id: 'corp-never-log', corp_name: '假公司', user_id: 'staff-000111', user_name: '小测' }, OTHER = { ...ME, user_id: 'other-never-log', user_name: '小乙' }
 type Person = typeof ME
@@ -66,9 +66,25 @@ export function fakeDws(plan: Plan = {}) {
   return { cli, code: dwsCode(f), set, /** 说过几次要授权，每次告诉了它屏幕在哪没有。 */ asked: (): string[] => (existsSync(f + '.pat') ? readFileSync(f + '.pat', 'utf8').trimEnd().split('\n') : []), /** 用主人的名义真的发出去的；tries 是一共发了几次。 */ sent: (): { to: string; single: boolean; text: string; key: string; ai: string }[] => (existsSync(f + '.sent') ? readFileSync(f + '.sent', 'utf8').trim().split('\n').map((l) => JSON.parse(l) as never) : []), tries: (): number => (existsSync(f + '.tries') ? readFileSync(f + '.tries', 'utf8').trim().split('\n').length : 0), /** 正在收的，各收哪几种。 */ live, /** 去钉钉那里创建过几次。 */ creates: (k: string): number => (existsSync(f + '.creates') ? readFileSync(f + '.creates', 'utf8').split('\n').filter((l) => l.startsWith(k)).length : 0), feed: (x: object): void => appendFileSync(f + '.feed', JSON.stringify(x) + '\n'), inside: (): string[] => ((JSON.parse(readFileSync(f + '.json', 'utf8')) as Plan).in ?? []).map((w) => w.user_name), calls: (): string[] => (existsSync(f + '.calls') ? readFileSync(f + '.calls', 'utf8').trim().split('\n') : []), did: (w: string): string[] => (existsSync(f + '.calls') ? readFileSync(f + '.calls', 'utf8').split('\n').filter((l) => l.startsWith(w)) : []) }
 }
 const tar = (name: string, body: Buffer): Buffer => { const h = Buffer.alloc(512); h.write(name, 0); h.write('0000755\0', 100); h.write(body.length.toString(8).padStart(11, '0') + '\0', 124); h.write('0', 156); h.write('ustar\0', 257); return Buffer.concat([h, body, Buffer.alloc((512 - body.length % 512) % 512)]) }
-/** 假的国内镜像：包里套着一层压缩包，和真的一样。 */
-export async function fakeMirror(code: string) {
-  const st = { hits: [] as string[], spoil: false, close: () => {}, base: '' }, inner = gzipSync(Buffer.concat([tar('./README.md', Buffer.from('x')), tar('./dws', Buffer.from(code)), Buffer.alloc(1024)])), pack = gzipSync(Buffer.concat([tar('package/package.json', Buffer.from('{}')), tar('package/assets/dws.tar.gz', inner), Buffer.alloc(1024)]))
+/** 现造一个 zip。method：0 不压缩，8 压缩，别的只写个号；flags 1 是加了密；size、crc 可以故意写错；note 是最后那段说明。 */
+export function zip(files: { name: string; body: Buffer | string; method?: number; flags?: number; size?: number; crc?: number }[], note = ''): Buffer {
+  const parts: Buffer[] = [], list: Buffer[] = []; let at = 0
+  for (const f of files) {
+    const body = Buffer.from(f.body), m = f.method ?? 8, data = m === 8 ? deflateRawSync(body) : body, name = Buffer.from(f.name), l = Buffer.alloc(30), c = Buffer.alloc(46)
+    l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(m, 8); l.writeUInt16LE(name.length, 26); l.writeUInt16LE(4, 28) // 开头这里的附加字段和目录里的不一样长，真的 zip 常这样
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(f.flags ?? 0, 8); c.writeUInt16LE(m, 10); c.writeUInt32LE(f.crc ?? crc32(body), 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(f.size ?? body.length, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(at, 42)
+    parts.push(l, name, Buffer.alloc(4), data); list.push(c, name); at += 34 + name.length + data.length
+  }
+  const dir = Buffer.concat(list), e = Buffer.alloc(22), n = Buffer.from(note); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(dir.length, 12); e.writeUInt32LE(at, 16); e.writeUInt16LE(n.length, 20)
+  return Buffer.concat([...parts, dir, e, n])
+}
+/** npm 的包：里面套着登录工具的压缩包。 */
+export const npmPack = (name: string, inner: Buffer): Buffer => gzipSync(Buffer.concat([tar('package/package.json', Buffer.from('{}')), tar(`package/assets/${name}`, inner), Buffer.alloc(1024)]))
+/** 里面那层是 tar.gz 的，Linux 和 macOS 是这样。 */
+export const tgz = (code: string): Buffer => gzipSync(Buffer.concat([tar('./README.md', Buffer.from('x')), tar('./dws', Buffer.from(code)), Buffer.alloc(1024)]))
+/** 假的国内镜像：包里套着一层压缩包，和真的一样。asset 是里面那层，不写就是 tar.gz。 */
+export async function fakeMirror(code: string, asset?: { name: string; body: Buffer }) {
+  const st = { hits: [] as string[], spoil: false, close: () => {}, base: '' }, pack = npmPack(asset?.name ?? 'dws.tar.gz', asset?.body ?? tgz(code))
   const srv = http.createServer((q, r) => { st.hits.push(q.url!); if (q.url!.endsWith('/latest')) r.end(JSON.stringify({ version: '1.0.74', dist: { tarball: st.base + '/p.tgz', integrity: 'sha512-' + createHash('sha512').update(st.spoil ? 'x' : pack).digest('base64') } })); else r.end(pack) })
   await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok)); st.base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`; st.close = () => { srv.closeAllConnections(); srv.close() }; return st
 }

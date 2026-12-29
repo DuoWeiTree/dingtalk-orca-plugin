@@ -1,11 +1,11 @@
 // 盯着 Orca 放 bot 的文件夹：新建、删掉 bot 时马上知道。只看有没有动静，不读里面的内容。盯不了也不要紧，还有定时核对。
 import { existsSync, watch, type FSWatcher } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
+import { userHome } from '../home'
 import { explain, type Log } from '../log'
 export function watchBots(onChange: () => void, log: Log) {
   // Orca 一般放在 ~/.orca；自己指定了数据位置的（例如测试用的另一份）放在那里面。两处都看，有哪个盯哪个
-  const dirs = [...new Set([process.env.ORCA_USER_DATA_PATH, path.join(process.env.HOME || homedir(), '.orca')].flatMap((d) => (d ? [path.join(d, 'bots')] : [])))], on = new Map<string, FSWatcher>(), said = new Set<string>()
+  const dirs = [...new Set([process.env.ORCA_USER_DATA_PATH, path.join(userHome(), '.orca')].flatMap((d) => (d ? [path.join(d, 'bots')] : [])))], on = new Map<string, FSWatcher>(), said = new Set<string>()
   const once = (s: string): void => { if (!said.has(s)) { said.add(s); log.say(s) } }
   return {
     /** 还没盯上就再试一次，例如第一个 bot 刚建好时才有这个文件夹。 */
