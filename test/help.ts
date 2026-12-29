@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
-import type { Socket } from 'node:net'
+import net, { type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 // 测试里不许碰到这台电脑上真的 Orca：把能找到它的地方都去掉。没给假命令的，就该是「找不到」
@@ -14,6 +14,11 @@ process.env.ORCA_USER_DATA_PATH = tmp()
 // 也不许找到真的 dws、动真的钉钉登录：home 换成空的，能找到 dws 的地方都去掉。假 dws 要用设置里的 dwsCli 指定，没指定就从连不上的地址下载
 process.env.HOME = tmp(); const NODE = process.env.PATH!.split(path.delimiter).map((d) => path.join(d, 'node')).find(existsSync), BIN = tmp(); if (NODE) symlinkSync(NODE, path.join(BIN, 'node'))
 process.env.PATH = [BIN, ...process.env.PATH!.split(path.delimiter).filter((d) => !existsSync(path.join(d, 'dws')))].join(path.delimiter)
+// 也不许去看这台电脑上真的在运行的程序：换成空文件夹
+export const PROC = process.env.DINGTALK_ORCA_PROC = tmp(); delete process.env.DWS_CONFIG_DIR
+// 也不许去连真的钉钉看网络通不通：换成本机的一个端口。netDown 关掉它，就是没网
+const gate = net.createServer((s) => s.destroy()); await new Promise<void>((r) => gate.listen(0, '127.0.0.1', r)); gate.unref(); const NET = process.env.DINGTALK_ORCA_NET = `127.0.0.1:${(gate.address() as { port: number }).port}`
+export const netDown = (down: boolean): void => { process.env.DINGTALK_ORCA_NET = down ? '127.0.0.1:1' : NET }
 // 测试里一律不上外网
 const realFetch = globalThis.fetch; globalThis.fetch = ((u: string, o?: RequestInit) => { const h = new URL(u).hostname; return h === '127.0.0.1' ? realFetch(u, o) : Promise.reject(new TypeError('fetch failed', { cause: Object.assign(new Error(`测试里不许连 ${h}`), { code: 'ENOTFOUND' }) })) }) as typeof fetch
 export const BROWSER = tmp(), OPENED = path.join(BROWSER, 'opened.txt')
@@ -27,7 +32,7 @@ export async function browse(request: Request, where = {}) {
   const get = (at: string, o: RequestInit = {}) => fetch(url.origin + at, { ...o, headers: { 'x-pass': pass, ...o.headers } })
   return { url, q, pass, get, act: async (n: string, i: unknown = {}) => { const x = await get(`/api/${n}`, { method: 'POST', body: JSON.stringify(i) }); if (!x.ok) throw new Error(`${n}：HTTP ${x.status} ${await x.text()}`); return await x.json() as { ok: boolean; message: string } } }
 }
-const ON_WEB = /^(connect\.(manual|spare)|connection\.save|person\.|owner\.|issues\.|options\.|wipe\.)/
+const ON_WEB = /^(connect\.(manual|spare)|connection\.save|person\.|owner\.|issues\.|options\.|wipe\.|event\.)/
 /** 只有网页能做的走网页，别的走面板。 */
 export const asker = (request: () => Request) => async (n: string, i?: unknown): Promise<unknown> => (ON_WEB.test(n) ? (await browse(request())).act(n, i) : request()(n, i))
 export const SECRET = 'fake-secret-for-tests-only', CLIENT = 'fake-client-id'

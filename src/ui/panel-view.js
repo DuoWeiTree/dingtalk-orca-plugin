@@ -3,6 +3,8 @@ import { ago, clock, forColleague, html, ICONS, lasted, left } from './common.js
 /** @import { BotRow, Login, Scan, State } from '../protocol' */
 /** 只在这一次打开里有用的：异常展开没有、哪一行展开着、哪一行在问要不要断开、账号菜单（ask 是在问要不要退出）。 @typedef {{ drawer: boolean; open: string; asking: string; busy: string; menu: '' | 'open' | 'ask' }} Ui */
 const NONE = '还没有'
+/** 个人事件开着几个。 @param {State} s */
+const onOf = (s) => `${s.events.filter((e) => e.status === 'on').length}/${s.events.length}`
 /** @param {State} s @param {Ui} ui */
 export function panel(s, ui, now = Date.now()) {
   const v = s.view, r = v.at === 'connect' ? s.rows.find((x) => x.botId === v.botId) : undefined, c = r && s.scan?.botId === r.botId ? s.scan : null
@@ -44,7 +46,7 @@ function account(s, ui, issues) {
   return html`<header class="account-bar" data-key="account"><div class="avatar" data-tip="${w.name}${w.org && ` · ${w.org}`}">${[...w.name].at(-1)}<span class="avatar-dot"></span></div>
       <div class="account-info"><div class="account-line1"><span class="account-name">${w.name}</span><span class="account-org">${w.org}</span></div><span class="account-shared">本机共用</span></div>
       <div class="account-actions">${issues}<button type="button" class="icon-btn" data-act="menu" aria-label="账号管理" data-tip="账号管理">${ICONS.more}</button></div>
-      ${ui.menu && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot dot-ok"></span><span>本机共用 · 事件 ${NONE}</span></div>
+      ${ui.menu && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot dot-ok"></span><span>本机共用 · 事件 ${onOf(s)}</span></div>
         <button type="button" class="menu-item" data-act="login">${ICONS.switchUser}<span>换一个账号</span></button>
         ${ui.menu === 'ask' ? html`<div class="menu-confirm"><span>确认退出？</span><div class="row-actions"><button type="button" class="btn btn-danger btn-xs" data-act="login-out" data-tip="这台电脑上的 bot 也不能再用钉钉">退出</button><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-v="open">取消</button></div></div>`
           : html`<button type="button" class="menu-item danger" data-act="menu" data-v="ask">${ICONS.logout}<span>退出登录</span></button>`}</div>`}</header>`
@@ -110,7 +112,7 @@ function row(s, r, ui, blocked, now) {
     <div class="bot-row" data-key="${key}"><div class="bot-top">
       <div class="bot-identity"><span class="dot ${dot}" data-tip="${dotTip(r, now)}"></span><div class="bot-pair"><span class="bot-name">${r.botName}</span><span class="bot-link-arrow">${ICONS.arrowRight}</span><span class="robot-name">${c.robotName}</span></div></div>
       ${chip}</div>
-      ${h && h.tone !== 'success' && ui.open === key && html`<div class="row-alert-strip open"><span>${h.detail}${h.how && `。${h.how}`}</span>${h.act === 'retry' ? html`<button type="button" class="btn btn-secondary btn-xs" data-act="retry">立即重试</button>` : h.act === 'reconnect' ? link('重连') : h.act === 'settings' ? settings : ''}</div>`}
+      ${h && h.tone !== 'success' && ui.open === key && html`<div class="row-alert-strip open"><span>${h.detail}${h.how && `。${h.how}`}</span>${h.act === 'retry' ? html`<button type="button" class="btn btn-secondary btn-xs" data-act="retry">立即重试</button>` : h.act === 'settings' ? settings : ''}</div>`}
       ${s.scan?.botId === r.botId && s.scan.status === 'SUCCESS' && s.scan.note && html`<div class="row-alert-strip open"><span>${s.scan.note}</span><button type="button" class="btn btn-secondary btn-xs" data-act="cancel">知道了</button></div>`}
       <div class="bot-bottom">
         <div class="copy-group">${c.named && html`<button type="button" class="copy-chip primary-chip" data-act="copy" data-text="${forColleague(c.robotName)}" data-tip="复制一段话给同事，说明怎么搜机器人和拉进群">${ICONS.share}<span>复制给同事</span></button>`}${c.robotId && html`<button type="button" class="copy-chip" data-act="copy" data-text="${c.robotId}" data-tip="复制机器人 ID：${c.robotId}">${ICONS.copy}<span>复制 ID</span></button>`}</div>
@@ -121,15 +123,15 @@ function row(s, r, ui, blocked, now) {
 /** @param {State} s @param {Ui} ui @param {number} now */
 function list(s, ui, now) {
   const open = s.issues.filter((i) => !i.endAt), blocked = !s.checkedAt || !s.canKeep || s.problems.some((p) => p.blocks), count = s.rows.filter((r) => !r.gone).length
-  const act = (/** @type {typeof open[number]} */ i) => i.act === 'reconnect' ? html`<button type="button" class="btn btn-primary btn-xs" data-act="connect" data-id="${i.botId}" ${blocked && 'disabled'}>重连</button>` : i.act === 'retry' ? html`<button type="button" class="btn btn-secondary btn-xs" data-act="retry">重试</button>` : i.act === 'settings' ? html`<button type="button" class="btn btn-secondary btn-xs" data-act="web" data-bot="${i.id}">设置</button>` : ''
+  const act = (/** @type {typeof open[number]} */ i) => i.act === 'reconnect' ? html`<button type="button" class="btn btn-primary btn-xs" data-act="connect" data-id="${i.botId}" ${blocked && 'disabled'}>重连</button>` : i.act === 'retry' ? html`<button type="button" class="btn btn-secondary btn-xs" data-act="retry">重试</button>` : i.act === 'settings' ? html`<button type="button" class="btn btn-secondary btn-xs" data-act="web" data-bot="${i.id}">设置</button>` : i.act === 'events' ? html`<button type="button" class="btn btn-secondary btn-xs" data-act="web" data-tab="events">设置</button>` : i.act === 'login' ? html`<button type="button" class="btn btn-primary btn-xs" data-act="login">扫码登录钉钉</button>` : ''
   return html`
     ${account(s, ui, open.length > 0 && html`<button type="button" class="issue-pill ${ui.drawer && 'open'}" data-act="drawer" data-tip="点开查看异常原因和处理方式">${ICONS.alert}<span class="tabular">${open.length}</span></button>`)}
-    ${open.length > 0 && ui.drawer && html`<div class="issue-drawer-wrap open" data-key="drawer"><section class="issue-drawer" aria-label="异常详情"><div class="issue-drawer-head"><span>${open.length} 处需要关注</span><button type="button" class="icon-btn small" data-act="drawer" aria-label="收起">${ICONS.close}</button></div>
+    ${open.length > 0 && ui.drawer && html`<div class="issue-drawer-wrap open" data-key="drawer"><section class="issue-drawer" aria-label="异常详情"><div class="issue-drawer-head"><span>${open.length} 处需要关注</span><button type="button" class="icon-btn small" data-act="drawer" aria-label="关闭" data-tip="关闭">${ICONS.close}</button></div>
       ${open.map((i) => html`<div class="issue-item" data-key="${i.key}"><div class="issue-item-main"><div class="issue-item-title"><span class="dot ${i.level === 'danger' ? 'dot-danger' : 'dot-warn'}"></span><span>${i.source}</span></div><span class="issue-item-desc">${i.msg}</span></div>${act(i)}</div>`)}</section></div>`}
     <div class="panel-scroll" data-key="list"><div class="panel-inner">
       <div class="section-head"><div class="section-head-left"><span class="section-title">本机 bot</span><span class="count-pill tabular">${count}</span><button class="help-chip" type="button" data-tip="这里只显示这台电脑上的 bot">i</button></div></div>
       <div class="bot-list">${s.rows.map((r) => row(s, r, ui, blocked, now))}</div>
       ${!s.rows.length && html`<div class="empty">${s.checkedAt ? s.problems.some((p) => p.id === 'bots') ? '' : '还没有 bot' : html`<span class="spinner"></span>`}</div>`}</div></div>
-    <footer class="panel-footer" data-key="foot"><button type="button" class="footer-status" data-act="web" data-tab="events" data-tip="在浏览器查看个人事件开关"><span class="dot dot-muted"></span><span class="footer-events-long">个人事件 ${NONE}</span><span class="footer-events-short">事件 ${NONE}</span></button>
+    <footer class="panel-footer" data-key="foot"><button type="button" class="footer-status" data-act="web" data-tab="events" data-tip="在浏览器查看个人事件开关"><span class="dot ${s.events.some((e) => e.on && e.status === 'failed') ? 'dot-danger' : s.events.some((e) => e.status === 'on') ? 'dot-ok' : 'dot-muted'}"></span><span class="tabular footer-events-long">个人事件 ${onOf(s)}</span><span class="tabular footer-events-short">事件 ${onOf(s)}</span></button>
       <button type="button" class="footer-link" data-act="web"><span>更多设置</span>${ICONS.external}</button></footer>`
 }

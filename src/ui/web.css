@@ -123,8 +123,9 @@ a { color: inherit; text-decoration: none; }
   align-items: center;
 }
 
-.nav-badge.warn { background: var(--warn-soft); color: var(--warn); }
-.nav-badge.danger { background: var(--danger-soft); color: var(--danger); }
+/* 软底下面垫一层不透明的，所在的行变了颜色，字也看得清 */
+.nav-badge.warn { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-surface); color: var(--warn); }
+.nav-badge.danger { background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--bg-surface); color: var(--danger); }
 
 .rail-footer {
   padding-top: 14px;
@@ -354,10 +355,10 @@ a { color: inherit; text-decoration: none; }
   font-weight: 600;
   white-space: nowrap;
 }
-.status-pill.ok { background: var(--ok-soft); color: var(--ok); }
-.status-pill.warn { background: var(--warn-soft); color: var(--warn); }
-.status-pill.accent { background: var(--accent-soft); color: var(--accent); }
-.status-pill.danger { background: var(--danger-soft); color: var(--danger); }
+.status-pill.ok { background: linear-gradient(var(--ok-soft), var(--ok-soft)), var(--bg-surface); color: var(--ok); }
+.status-pill.warn { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-surface); color: var(--warn); }
+.status-pill.accent { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-surface); color: var(--accent); }
+.status-pill.danger { background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--bg-surface); color: var(--danger); }
 .status-pill.muted { background: var(--bg-subtle); color: var(--text-secondary); }
 
 /* Telemetry Strip */
@@ -408,9 +409,9 @@ a { color: inherit; text-decoration: none; }
   transition: background 140ms, color 140ms;
 }
 .id-inline.mono { font-family: var(--font-mono); font-size: 11.5px; }
-.id-inline.accent { background: var(--accent-soft); color: var(--accent); }
-.id-inline:hover { background: var(--accent-soft-strong); color: var(--accent); }
-.id-inline.copied { background: var(--ok-soft); color: var(--ok); }
+.id-inline.accent { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-surface); color: var(--accent); }
+.id-inline:hover { background: var(--accent-soft-strong); color: var(--accent-hover); }
+.id-inline.copied { background: linear-gradient(var(--ok-soft), var(--ok-soft)), var(--bg-surface); color: var(--ok); }
 
 /* Prominent yet concise Scope Widening Confirmation Card */
 .scope-confirm-card {
@@ -669,6 +670,7 @@ a { color: inherit; text-decoration: none; }
   margin-top: 1px;
   transition: background 150ms, color 150ms;
 }
+.event-row.is-failed .event-desc { color: var(--text-secondary); }
 .event-row.is-on .event-icon { background: var(--accent-soft); color: var(--accent); }
 .event-row.is-failed .event-icon { background: var(--danger-soft); color: var(--danger); }
 
@@ -898,7 +900,7 @@ dialog.confirm-dialog::backdrop {
   .telemetry-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .roster-grid { grid-template-columns: 1fr; }
   .manual-grid { grid-template-columns: 1fr; }
-  .event-row { grid-template-columns: 1fr auto; }
+  .event-row { grid-template-columns: 1fr auto auto; } /* 时间藏起来后还有三样，开关留在同一行 */
   .event-time { display: none; }
 }
 
@@ -914,7 +916,7 @@ dialog.confirm-dialog::backdrop {
 .time-label { color: var(--text-muted); font-size: 11.5px; display: block; }
 .issue-row .dot { margin-top: 7px; }
 .dot-warning { background: var(--warn); }
-.status-pill.warning { background: var(--warn-soft); color: var(--warn); }
+.status-pill.warning { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-surface); color: var(--warn); }
 .empty-inline.big { padding: 40px; }
 .account-name { font-size: 15px; font-weight: 600; }
 .avatar.none { background: var(--bg-subtle); color: var(--text-secondary); }
@@ -926,3 +928,5 @@ dialog.confirm-dialog::backdrop {
 html.dark { color-scheme: dark; }
 .account-sub { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
 .roster-col .help-chip:not(:hover, :focus-visible) { color: var(--text-secondary); } /* 弱底色上最浅的灰看不清 */
+.roster-col .help-chip:is(:hover, :focus-visible) { color: var(--accent-hover); }
+.event-list { overflow: hidden; } /* 没开成那行的红底不要露出圆角 */

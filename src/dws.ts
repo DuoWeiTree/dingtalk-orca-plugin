@@ -22,10 +22,13 @@ export function findDws(custom: string): string | null {
   return dirs.flatMap((d) => NAMES.map((n) => path.join(d, n))).find(usable) ?? null
 }
 export type Ran = { code: number | null; signal: string | null; out: string; err: string; bad?: Error; ms: number }
-/** 运行一条 dws 命令。连钉钉必须直连；用中文，因为有几种情况只能从它说的话里分辨。 */
-export function runDws(cli: string, args: string[], timeoutMs: number, onErr?: (all: string) => void): { child: ChildProcess; done: Promise<Ran> } {
-  const { ELECTRON_RUN_AS_NODE: _no, ...rest } = process.env, env = { ...rest, PATH: [path.dirname(cli), rest.PATH].filter(Boolean).join(path.delimiter), DWS_PROXY: 'direct', DWS_LANG: 'zh', DWS_NO_UPDATE_CHECK: '1', NO_COLOR: '1' } // npm 装的那份要用同一个文件夹里的 node
-  const t0 = Date.now(), child = spawn(cli, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: /\.cmd$/i.test(cli) })
+/** 连钉钉必须直连；用中文，因为有几种情况只能从它说的话里分辨。npm 装的那份要用同一个文件夹里的 node。 */
+export function dwsEnv(cli: string): NodeJS.ProcessEnv {
+  const { ELECTRON_RUN_AS_NODE: _no, ...rest } = process.env; return { ...rest, PATH: [path.dirname(cli), rest.PATH].filter(Boolean).join(path.delimiter), DWS_PROXY: 'direct', DWS_LANG: 'zh', DWS_NO_UPDATE_CHECK: '1', NO_COLOR: '1' }
+}
+/** 运行一条 dws 命令，等它结束。 */
+export function runDws(cli: string, args: string[], timeoutMs: number, onErr?: (all: string) => void, cwd?: string): { child: ChildProcess; done: Promise<Ran> } {
+  const t0 = Date.now(), child = spawn(cli, args, { cwd, env: dwsEnv(cli), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: /\.cmd$/i.test(cli) })
   const done = new Promise<Ran>((ok) => {
     let out = '', err = '', bad: Error | undefined; const end = (code: number | null, signal: string | null): void => ok({ code, signal, out, err, bad, ms: Date.now() - t0 })
     child.stdout!.setEncoding('utf8').on('data', (d: string) => { out += d }); child.stderr!.setEncoding('utf8').on('data', (d: string) => { err += d; onErr?.(err) })
@@ -34,13 +37,15 @@ export function runDws(cli: string, args: string[], timeoutMs: number, onErr?: (
   return { child, done }
 }
 /** 命令怎么结束的，写进日志。不抄它的正常输出，里面可能有口令。 */
-export const how = (cli: string, args: string[], r: Ran): string => `${cli} ${args.slice(0, 2).join(' ')}，${r.ms}ms，${r.bad ? explain(r.bad) : `退出码 ${r.code}`}${r.signal ? `，信号 ${r.signal}` : ''}`
-/** 它报错时说的那句话：最后那一段 JSON 里的 message。 */
-export function reason(r: Ran): string {
+export const how = (cli: string, args: string[], r: Ran): string => `${cli} ${args.slice(0, Math.max(1, args.findIndex((a) => a.startsWith('-')))).join(' ')}，${r.ms}ms，${r.bad ? explain(r.bad) : `退出码 ${r.code}`}${r.signal ? `，信号 ${r.signal}` : ''}`
+/** 它报错时说的：最后那一段 JSON。server 是钉钉给的错误代号，没有就是没走到钉钉那一步；retryable 没写就是空的，不去猜；until 是它说几点以前别再试；kind 是它给的分类。 */
+export function errorOf(r: Ran): { message: string; server: string; retryable?: boolean; until: number; kind: string } {
   const at = r.err.lastIndexOf('\n{') + 1
-  try { const m = (JSON.parse(r.err.slice(at)) as { error?: { message?: string } }).error?.message; if (m) return m } catch { /* 不是 JSON，下面取最后一行 */ }
-  return r.bad?.message ?? (r.err.trim().split('\n').at(-1)?.slice(0, 200) || (r.signal ? '等太久了，没有回应' : `退出码 ${r.code}`))
+  try { const e = (JSON.parse(r.err.slice(at)) as { error?: { message?: string; server_error_code?: string; retryable?: unknown; retry_after_seconds?: unknown; next_retry_at?: string; reason?: string } }).error
+    if (e?.message) return { message: e.message, server: e.server_error_code ?? '', ...(typeof e.retryable === 'boolean' && { retryable: e.retryable }), until: Math.max(Date.parse(e.next_retry_at ?? '') || 0, Number(e.retry_after_seconds) > 0 ? Date.now() + Number(e.retry_after_seconds) * 1000 : 0), kind: e.reason ?? '' } } catch { /* 不是 JSON，下面取最后一行 */ }
+  return { message: r.bad?.message ?? (r.err.trim().split('\n').at(-1)?.slice(0, 200) || (r.signal ? '等太久了，没有回应' : `退出码 ${r.code}`)), server: '', until: 0, kind: '' }
 }
+export const reason = (r: Ran): string => errorOf(r).message
 /** 连不上网，和「网站回了错误」要分开：处理办法不一样。 */
 export class Offline extends Error {}
 /** 从 tar 里取一个文件。只认普通文件，名字对得上才要。 */

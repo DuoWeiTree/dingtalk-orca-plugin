@@ -20,7 +20,7 @@ const WIDTH: Record<Who, number> = { owner: 0, list: 1, everyone: 2 }
 export const wider = (to: Who, from: Who): boolean => WIDTH[to] > WIDTH[from]
 /** 下面这些是整个插件共用的。 */
 export type Options = {
-  quietSeconds: number; holdSeconds: number; askLimit: number; keepDays: number; maxFileMB: number
+  quietSeconds: number; holdSeconds: number; askLimit: number; keepDays: number; maxFileMB: number; personalDays: number
   logDays: number; apiBase: string; scanBase: string; orcaCli: string; dwsCli: string; npmBase: string
 }
 /** note 是网页上「?」里的话；inPanel 的能在网页上改。 */
@@ -39,6 +39,7 @@ export const FIELDS: { [K in keyof Options]: Field<Options[K]> } = {
   askLimit: { label: `${LIMIT_MINUTES} 分钟里同一会话最多交给 bot 几次`, note: '防止刷屏；超过上限会提醒对方稍后再发', unit: '次', def: 20, min: 1, max: 200, inPanel: true },
   keepDays: { label: '消息记录和附件留几天', note: '只存在这台电脑上，到期自动清理', unit: '天', def: 7, min: 1, max: 365, inPanel: true },
   maxFileMB: { label: '附件最大多少', note: '超过这个大小的文件不会下载，会告知 bot', unit: 'MB', def: 20, min: 1, max: 200, inPanel: true },
+  personalDays: { label: '个人事件留几天', note: '只存在这台电脑上，到期自动清理', unit: '天', def: 180, min: 1, max: 3650, inPanel: true },
   logDays: { label: '日志留几天', note: '单位：天。', def: 14, min: 1, max: 365, inPanel: false },
   apiBase: { label: '钉钉接口地址', note: '一般不用改。', def: 'https://api.dingtalk.com', maxLength: 200, check: apiBaseProblem, inPanel: false },
   scanBase: { label: '钉钉扫码和传文件的接口地址', note: '一般不用改。', def: 'https://oapi.dingtalk.com', maxLength: 200, check: apiBaseProblem, inPanel: false },

@@ -4,8 +4,8 @@ import type { Options } from './fields'
 import { explain, span, type Log } from './log'
 import type { Done, Login, LoginStep } from './protocol'
 import { qrPath } from './qr'
-type Who = { corpId: string; userId: string; name: string; org: string }
-type Status = { authenticated?: boolean; refresh_token_valid?: boolean; reason?: string; corp_id?: string; corp_name?: string; user_id?: string; user_name?: string }
+export type Who = { corpId: string; userId: string; name: string; org: string }
+type Status = { authenticated?: boolean; refresh_token_valid?: boolean; reason?: string; corp_id?: string; corp_name?: string; user_id?: string; user_name?: string; refresh_expires_at?: string }
 /** dws 最多只等这么久，不管二维码自己写着多久有效。 */
 const LONGEST = 600000
 /** 从 dws 说的话里取扫码地址和有效期。只认地址本身，不认前后的字。 */
@@ -21,26 +21,30 @@ export function readFailure(why: string, all: string): Pick<LoginStep, 'status' 
   if (/sending request|发送请求失败|dial tcp|no such host|i\/o timeout|connection re(fused|set)|network is unreachable|TLS handshake|deadline exceeded/i.test(why)) return x('OFFLINE')
   return x('ERROR', why)
 }
-export function createLogin(o: { options: () => Options; log: Log; changed: (l: Login) => void }) {
-  const { log } = o; let now: Login = { checked: false, who: null, step: null }, me: Who | null = null, count = 0, going: { n: number; stop: AbortController; at: number } | null = null, lookedAt = 0, looking: Promise<boolean> | null = null, dead = false, said = ''
+export function createLogin(o: { options: () => Options; log: Log; changed: (l: Login) => void; /** 每次查清楚登录着的是谁，都说一声。 */ who: (w: Who | null) => void; /** 要退出之前：先停下在用这份登录的，返回的函数在退完以后叫。 */ before: () => Promise<() => void> }) {
+  const { log } = o; let now: Login = { checked: false, who: null, step: null }, me: Who | null = null, count = 0, going: { n: number; stop: AbortController; at: number } | null = null, lookedAt = 0, looking: Promise<boolean> | null = null, dead = false, said = '', until = 0
   const show = (p: Partial<Login>): void => { now = { ...now, ...p }; if (!dead) o.changed(now) }
   const step = (n: number, p: Partial<LoginStep>): void => { if (now.step?.n === n) show({ step: { ...now.step, ...p } }) }
   const same = (a: Who | null, b: Who | null): boolean => a?.corpId === b?.corpId && a?.userId === b?.userId
   /** 查谁登录着。只读：不联网，不续期，不和别的程序抢。返回这次查清楚了没有。 */
   async function ask(): Promise<boolean> {
     lookedAt = Date.now(); const cli = findDws(o.options().dwsCli), note = (s: string): void => { if (s !== said) { said = s; log.say(s) } }
-    if (!cli) { me = null; note('这台电脑上还没有登录工具 dws'); if (!now.checked || now.who) show({ checked: true, who: null }); return true }
+    if (!cli) { me = null; until = 0; o.who(null); note('这台电脑上还没有登录工具 dws'); if (!now.checked || now.who) show({ checked: true, who: null }); return true }
     const args = ['auth', 'status', '--readonly', '-f', 'json'], r = await runDws(cli, args, 15000).done; let s: Status
     try { if (r.code !== 0) throw new Error(reason(r)); s = JSON.parse(r.out) as Status } catch (e) { note(`查钉钉登录失败：${cli} auth status，${r.bad ? explain(r.bad) : `退出码 ${r.code}`}，${explain(e)}`); if (!now.checked) show({ checked: true }); return false }
     if (!s.authenticated && s.reason && s.reason !== 'token_refresh_failed') { note(`查不清钉钉登录着没有：${s.reason}，${cli}`); if (!now.checked) show({ checked: true }); return false } // 读不出来不等于没登录，原来怎样还怎样
     const was = me; me = s.authenticated && s.corp_id && s.user_id ? { corpId: s.corp_id, userId: s.user_id, name: s.user_name || '没有名字', org: s.corp_name ?? '' } : null
     if (me) { log.hideId(me.corpId); log.hideId(me.userId) }
+    until = me ? Date.parse(s.refresh_expires_at ?? '') || 0 : 0; o.who(me)
     note(me ? `钉钉登录着：公司 ${me.corpId}，用的是 ${cli}` : `钉钉没登录，用的是 ${cli}`)
     if (!now.checked || !same(was, me) || now.who?.name !== me?.name) show({ checked: true, who: me && { name: me.name, org: me.org } }); return true
   }
   const look = (): Promise<boolean> => (looking ??= ask().finally(() => { looking = null }))
   const fresh = async (): Promise<boolean> => { await looking; return look() }
   async function out(cli: string, w: Who): Promise<Error | null> {
+    const resume = await o.before(); try { return await quit(cli, w) } finally { await fresh(); resume() }
+  }
+  async function quit(cli: string, w: Who): Promise<Error | null> {
     const args = ['auth', 'logout', '--profile', `${w.corpId}:${w.userId}`], r = await runDws(cli, args, 30000).done // 一定指明是谁，不指明会把所有账号都退掉
     log.say(`退出钉钉账号${r.code === 0 ? '成功' : '失败'}：${how(cli, args, r)}${r.code === 0 ? '' : `，它说：${reason(r)}`}`); return r.code === 0 ? null : new Error(reason(r))
   }
@@ -73,7 +77,7 @@ export function createLogin(o: { options: () => Options; log: Log; changed: (l: 
   /** 不等了。为什么、等了多久，当场就记，插件马上要停也来得及。 */
   const cancel = (why: string): void => { if (!going) return; log.say(`登录取消了：${why}，等了 ${span(Date.now() - going.at)}，停在 ${now.step?.status ?? '没有开始'}`); going.stop.abort(); going = null }
   return {
-    now: (): Login => now, look,
+    now: (): Login => now, look, /** 登录到什么时候为止，不知道就是 0。dws 平常会自己续。 */ until: (): number => until,
     /** 界面开着时隔一会儿看一次：可能有人在别处登录或退出了。 */
     here(): void { if (!going && Date.now() - lookedAt > 20000) void look() },
     link: (): string => (now.step && links.get(now.step.n)) ?? '',
@@ -85,7 +89,7 @@ export function createLogin(o: { options: () => Options; log: Log; changed: (l: 
     close(): void { cancel('点了返回'); show({ step: null }) },
     async leave(): Promise<Done> {
       cancel('要退出登录'); await fresh(); const cli = findDws(o.options().dwsCli); if (!cli || !me) return { ok: false, message: '现在没有登录' }
-      const bad = await out(cli, me); await fresh(); show({ step: null }); return bad ? { ok: false, message: log.mask(`没退成：${bad.message}`) } : { ok: true, message: '已退出当前钉钉账号' }
+      const bad = await out(cli, me); show({ step: null }); return bad ? { ok: false, message: log.mask(`没退成：${bad.message}`) } : { ok: true, message: '已退出当前钉钉账号' }
     },
     /** 这个人是不是登录着的人：公司和人都要对上。先和记着的比，对得上再现查一次，免得刚退出了还认。 */
     async isMe(corpId: string, staffId: string): Promise<boolean> {

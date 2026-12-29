@@ -6,26 +6,28 @@ import { ago, EVENTS, forColleague, html, ICONS, lasted, when } from './common.j
 /** @typedef {BotRow & { connection: Connection }} Linked */
 export const TABS = ['connections', 'events', 'preferences', 'issues', 'account']
 const NONE = '还没有'
+/** 个人事件开着几个。 @param {State} s */
+const onOf = (s) => s.events.filter((e) => e.status === 'on').length
 /** @param {State} s @returns {Linked[]} */
 const linkedOf = (s) => /** @type {Linked[]} */ (s.rows.filter((r) => r.connection))
 /** 现在选着的那个连接。可以用连接的编号，也可以用 bot 的编号来选。 @param {State} s @param {Ui} ui */
 export const chosen = (s, ui) => { const all = linkedOf(s); return all.find((r) => r.connection.id === ui.bot || r.botId === ui.bot) ?? all[0] }
 /** @param {State} s @param {FieldView[]} fields @param {Ui} ui */
 export function page(s, fields, ui, now = Date.now()) {
-  const open = s.issues.filter((i) => !i.endAt).length, linked = linkedOf(s).length
+  const open = s.issues.filter((i) => !i.endAt).length, linked = linkedOf(s).length, bad = s.events.filter((e) => e.status === 'failed').length
   const nav = (/** @type {string} */ id, /** @type {string} */ label, /** @type {unknown} */ icon, /** @type {unknown} */ badge = '', kind = '') => html`<button class="nav-item ${ui.tab === id && 'active'}" data-act="tab" data-id="${id}">${icon}<span>${label}</span>${badge ? html`<span class="nav-badge tabular ${kind}">${badge}</span>` : ''}</button>`
   return html`
     <aside class="rail" aria-label="设置导航">
       <div class="brand-lockup"><div class="brand-mark">${ICONS.brand}</div><div class="brand-text"><span class="brand-name">钉钉设置</span><span class="brand-sub"><span class="dot dot-ok"></span>本机运行中</span></div></div>
-      <nav class="nav-list">${nav('connections', '机器人连接', ICONS.bot, linked)}${nav('events', '个人事件', ICONS.bell, NONE)}${nav('preferences', '其他设置', ICONS.webSliders)}${nav('issues', '最近问题', ICONS.webAlert, open, 'warn')}${nav('account', '账号与数据', ICONS.user)}</nav>
+      <nav class="nav-list">${nav('connections', '机器人连接', ICONS.bot, linked)}${nav('events', '个人事件', ICONS.bell, `${onOf(s)}/${s.events.length}${bad ? ` · ${bad} 失败` : ''}`, bad ? 'danger' : '')}${nav('preferences', '其他设置', ICONS.webSliders)}${nav('issues', '最近问题', ICONS.webAlert, open, 'warn')}${nav('account', '账号与数据', ICONS.user)}</nav>
       <div class="rail-footer"><div class="rail-user">${face(s)}<div class="rail-user-info"><span class="rail-user-name">${s.login.who?.name ?? '钉钉登录'}</span><span class="rail-user-org">${s.login.who ? s.login.who.org : s.login.checked ? NONE : ''}</span></div></div></div>
     </aside>
-    <main class="workspace"><div data-key="${ui.tab}">${ui.tab === 'events' ? events() : ui.tab === 'preferences' ? preferences(s, fields, ui) : ui.tab === 'issues' ? problems(s, ui, now) : ui.tab === 'account' ? account(s, ui) : connections(s, ui, now)}</div></main>`
+    <main class="workspace"><div data-key="${ui.tab}">${ui.tab === 'events' ? events(s, now) : ui.tab === 'preferences' ? preferences(s, fields, ui) : ui.tab === 'issues' ? problems(s, ui, now) : ui.tab === 'account' ? account(s, ui) : connections(s, ui, now)}</div></main>`
 }
 /** @param {string} title @param {string} sub @param {unknown} right */
 const head = (title, sub, right = '') => html`<header class="page-head"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}</p></div>${right}</header>`
 /** @param {string} act @param {string} now @param {[string, string][]} all @param {string} label */
-const seg = (act, now, all, label) => html`<div class="seg" role="radiogroup" aria-label="${label}">${all.map(([v, text]) => html`<button class="seg-btn ${now === v && 'active'}" role="radio" aria-checked="${now === v}" data-act="${act}" data-v="${v}">${text}</button>`)}</div>`
+const seg = (act, now, all, label) => html`<div class="seg" role="radiogroup" aria-label="${label}">${all.map(([v, text]) => html`<button class="seg-btn ${now === v && 'active'}" role="radio" aria-checked="${String(now === v)}" data-act="${act}" data-v="${v}">${text}</button>`)}</div>`
 /** @param {string} tip */
 const help = (tip) => html`<button class="help-chip" type="button" data-tip="${tip}">?</button>`
 /** @param {string} tone */
@@ -71,17 +73,20 @@ function people(c, now) {
 /** @param {State} s @param {Ui} ui */
 function manual(s, ui) {
   const free = s.rows.filter((r) => !r.gone && (!r.connection || r.connection.health.act === 'reconnect'))
-  return html`<div class="manual-disclosure" data-key="manual"><button type="button" class="manual-trigger" data-act="manual" aria-expanded="${ui.manual}"><span>已有机器人 ID 和密钥？手动连接</span><span class="flip ${ui.manual && 'up'}">${ICONS.chevron}</span></button>
+  return html`<div class="manual-disclosure" data-key="manual"><button type="button" class="manual-trigger" data-act="manual" aria-expanded="${String(ui.manual)}"><span>已有机器人 ID 和密钥？手动连接</span><span class="flip ${ui.manual && 'up'}">${ICONS.chevron}</span></button>
     ${ui.manual && html`<div class="manual-panel"><div class="manual-grid">
       <div class="field-group"><label class="field-label" for="m-bot">本机 bot</label><select class="select-input" id="m-bot">${free.map((r) => html`<option value="${r.botId}">${r.botName}</option>`)}</select></div>
       <div class="field-group"><label class="field-label" for="m-id">机器人 ID</label><input class="text-input" id="m-id" type="text" placeholder="粘贴机器人 ID" autocomplete="off" spellcheck="false"></div>
-      <div class="field-group"><label class="field-label" for="m-key">密钥</label><div class="secret-wrap"><input class="text-input" id="m-key" type="${ui.eye ? 'text' : 'password'}" placeholder="粘贴机器人密钥" autocomplete="new-password" spellcheck="false"><button type="button" class="secret-eye" data-act="eye" aria-label="显示或隐藏密钥">${ICONS.eye}</button></div></div></div>
+      <div class="field-group"><label class="field-label" for="m-key">密钥</label><div class="secret-wrap"><input class="text-input" id="m-key" type="${ui.eye ? 'text' : 'password'}" placeholder="粘贴机器人密钥" autocomplete="new-password" spellcheck="false"><button type="button" class="secret-eye" data-act="eye" aria-label="${ui.eye ? '隐藏' : '显示'}密钥" data-tip="${ui.eye ? '隐藏' : '显示'}">${ICONS.eye}</button></div></div></div>
       <div class="manual-foot"><span class="hint">一般情况请在侧边栏直接扫码连接，无需填写</span><div class="row">${s.spare.map((x) => html`<button type="button" class="btn btn-secondary btn-sm" data-act="spare" data-id="${x.id}">用以前存好的「${x.robotName}」</button>`)}<button type="button" class="btn btn-ghost btn-sm" data-act="manual">收起</button><button type="button" class="btn btn-primary btn-sm" data-act="join" ${!free.length && 'disabled'}>连接</button></div></div></div>`}</div>`
 }
-function events() {
-  return html`${head('个人事件', '打开后只接收并保存，不会自动回复，也不会叫醒 bot', html`<span class="status-pill muted">${NONE}</span>`)}
-    <section class="panel-surface event-list">${EVENTS.map(([icon, name, desc]) => html`<div class="event-row"><div class="event-info"><div class="event-icon">${ICONS[icon]}</div><div><div class="event-name">${name}</div><div class="event-desc">${desc}</div></div></div>
-      <div class="event-status-col"><span class="status-pill muted"><span class="dot dot-muted"></span>${NONE}</span></div><div class="event-time tabular"><span class="time-label">最近收到</span>—</div><button class="switch" role="switch" aria-checked="false" aria-label="${name}" disabled></button></div>`)}</section>`
+/** 每个开关写的都是后台真实的情况。想开着却没开成的，开关停在开的那一边，点一下就关掉。 @param {State} s @param {number} now */
+function events(s, now) {
+  const bad = s.events.filter((e) => e.status === 'failed').length, on = onOf(s)
+  return html`${head('个人事件', '打开后只接收并保存，不会自动回复，也不会叫醒 bot', html`<div class="row">${bad > 0 && html`<span class="status-pill danger tabular">${bad} 项没开成</span>`}<span class="status-pill ${on ? 'ok' : 'muted'} tabular">已开启 ${on} / ${s.events.length}</span></div>`)}
+    <section class="panel-surface event-list">${EVENTS.map(([id, name, desc]) => { const e = s.events.find((x) => x.id === id), at = e?.status ?? 'off', up = at === 'on' || (at === 'failed' && !!e?.on); return html`<div class="event-row ${at === 'on' && 'is-on'} ${at === 'failed' && 'is-failed'}" data-key="${id}"><div class="event-info"><div class="event-icon">${ICONS[id]}</div><div><div class="event-name">${name}</div><div class="event-desc">${desc}</div>${at === 'failed' && html`<div class="event-fail-reason">${ICONS.alert}<span>${e?.why}</span></div>`}</div></div>
+      <div class="event-status-col">${at === 'on' ? html`<span class="status-pill ok"><span class="dot dot-ok"></span>正常接收</span>` : at === 'opening' ? html`<span class="status-pill accent"><span class="spinner"></span>正在打开…</span>` : at === 'failed' ? html`<span class="status-pill danger"><span class="dot dot-danger"></span>没开成</span><button type="button" class="btn btn-secondary btn-sm" data-act="event" data-id="${id}" data-v="on">${ICONS.refresh}<span>重试</span></button>` : html`<span class="status-pill muted"><span class="dot dot-muted"></span>已关闭</span>`}</div>
+      <div class="event-time tabular"><span class="time-label">最近收到</span>${e?.lastAt ? ago(e.lastAt, now) : '—'}</div><button type="button" class="switch ${up ? 'on' : at === 'opening' && 'pending'}" role="switch" aria-checked="${String(up)}" aria-busy="${String(at === 'opening')}" aria-label="${name}" data-act="event" data-id="${id}" data-v="${up ? 'off' : at === 'opening' ? '' : 'on'}"></button></div>` })}</section>`
 }
 /** @param {State} s @param {FieldView[]} fields @param {Ui} ui */
 function preferences(s, fields, ui) {
@@ -93,7 +98,7 @@ function preferences(s, fields, ui) {
 /** @param {State} s @param {Ui} ui @param {number} now */
 function problems(s, ui, now) {
   const shown = s.issues.filter((i) => ui.filter === 'all' || (ui.filter === 'open') === !i.endAt)
-  const act = (/** @type {State['issues'][number]} */ i) => i.endAt || !i.act ? '' : i.act === 'reconnect' ? html`<button class="btn btn-secondary btn-sm" data-act="to-panel">去侧边栏重连</button>` : i.act === 'retry' ? html`<button class="btn btn-secondary btn-sm" data-act="retry">立即重试</button>` : html`<button class="btn btn-secondary btn-sm" data-act="bot" data-id="${i.id}">设置</button>`
+  const act = (/** @type {State['issues'][number]} */ i) => i.endAt || !i.act ? '' : i.act === 'reconnect' ? html`<button class="btn btn-secondary btn-sm" data-act="to-panel">去侧边栏重连</button>` : i.act === 'login' ? '' : i.act === 'events' ? html`<button class="btn btn-secondary btn-sm" data-act="tab" data-id="events">去个人事件重试</button>` : i.act === 'retry' ? html`<button class="btn btn-secondary btn-sm" data-act="retry">立即重试</button>` : html`<button class="btn btn-secondary btn-sm" data-act="bot" data-id="${i.id}">设置</button>`
   return html`${head('最近问题', '查看连接异常记录与恢复情况', html`<div class="row">${seg('filter', ui.filter, [['all', '全部'], ['open', '待处理'], ['done', '已恢复']], '筛选')}<button class="btn btn-ghost btn-sm" data-act="clear">清空已恢复</button></div>`)}
     <section class="panel-surface">${shown.length ? shown.map((i) => html`<div class="issue-row" data-key="${i.key}-${i.at}"><div class="issue-left"><span class="dot ${i.endAt ? 'dot-muted' : `dot-${i.level}`}"></span><div class="issue-body"><div class="issue-head"><span class="issue-source">${i.source}</span><span class="status-pill ${i.endAt ? 'muted' : i.level}">${i.endAt ? '已恢复' : i.badge}</span><span class="issue-time tabular">${when(i.at, now)}</span></div><span class="issue-msg">${i.msg}</span></div></div>${act(i)}</div>`) : html`<div class="empty-inline big">暂无相关记录</div>`}</section>`
 }
@@ -105,13 +110,13 @@ function account(s, ui) {
   return html`${head('账号与数据', '管理当前登录的钉钉账号或清理本机数据')}
     <section class="panel-surface account-card"><div class="account-card-left">${face(s, 'avatar-lg')}${w ? html`<div><div class="row"><span class="account-name">${w.name}</span><span class="status-pill ok">在线</span><span class="status-pill muted">本机 bot 共用</span></div><div class="account-sub">${w.org}</div></div>` : html`<div class="row"><span class="account-name">钉钉登录</span>${s.login.checked && html`<span class="status-pill muted">${NONE}</span>`}</div>`}</div>
       ${w && html`<div class="row"><button class="btn btn-secondary btn-sm" data-act="switch">换一个账号</button>${ui.leaving ? html`<button class="btn btn-danger btn-sm" data-act="login-out" data-tip="这台电脑上的 bot 也不能再用钉钉">确认退出</button><button class="btn btn-ghost btn-sm" data-act="leave">取消</button>` : html`<button class="btn btn-danger-outline btn-sm" data-act="leave">退出登录</button>`}</div>`}</section>
-    <section class="danger-zone"><div><h2 class="danger-title">删除全部设置和记录</h2><p class="danger-desc">清空所有机器人连接、设置、本机消息记录与附件；不会删除钉钉里的机器人。</p></div><div class="row">${s.root && help(`设置、消息记录、附件和日志存在 ${s.root}；机器人的密钥存在系统密码库里`)}<button class="btn btn-danger-outline btn-sm" data-act="wipe">删除全部设置和记录</button></div></section>`
+    <section class="danger-zone"><div><h2 class="danger-title">删除全部设置和记录</h2><p class="danger-desc">清空所有机器人连接、设置、本机消息记录与附件；不会删除钉钉里的机器人。</p></div><div class="row">${s.root && help(`设置、消息记录、附件和日志存在 ${s.root}；${s.personal && `个人事件存在 ${s.personal}；`}机器人的密钥存在系统密码库里`)}<button class="btn btn-danger-outline btn-sm" data-act="wipe">删除全部设置和记录</button></div></section>`
 }
-/** 删除前再问一次。 @param {State} s @param {boolean} agreed */
+/** 删除前再问一次。收到的个人事件单独勾，不勾就留着。 @param {State} s @param {boolean} agreed */
 export function wipeAsk(s, agreed) {
   const n = linkedOf(s).length
   return html`<div class="dialog-body"><h2 class="dialog-title">${ICONS.webAlert}删除全部设置和记录？</h2>
-    <ul class="dialog-list">${n > 0 && html`<li>断开并清空本机全部 ${n} 个机器人连接</li>`}<li>清空其他设置</li><li>删除本机保存的消息记录、附件和日志</li></ul>
-    <p class="dialog-note">钉钉里的机器人不会被删除，如不再需要请到钉钉后台移除。</p><label class="check-label"><input type="checkbox" data-in="wipe"><span>我知道删掉后无法恢复</span></label></div>
+    <ul class="dialog-list">${n > 0 && html`<li>断开并清空本机全部 ${n} 个机器人连接</li>`}<li>清空个人事件订阅与消息限制设置</li><li>删除本机保存的消息记录、附件和日志</li></ul>
+    <p class="dialog-note">钉钉里的机器人不会被删除，如不再需要请到钉钉后台移除。</p>${s.personal && html`<label class="check-label" data-key="personal"><input type="checkbox" id="wipe-personal"><span>同时删除已保存的个人事件</span></label>`}<label class="check-label" data-key="sure"><input type="checkbox" data-in="wipe"><span>我知道删掉后无法恢复</span></label></div>
     <div class="dialog-foot"><button class="btn btn-secondary btn-sm" data-act="wipe-no">取消</button><button class="btn btn-danger btn-sm" data-act="wipe-yes" ${!agreed && 'disabled'}>确认全部删除</button></div>`
 }

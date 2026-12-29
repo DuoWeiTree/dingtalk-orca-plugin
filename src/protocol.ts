@@ -1,6 +1,7 @@
 // 界面（Orca 面板、本机网页）和后台说话的格式。密钥只从网页进来（手动连接用得到），从不出去。
 import type { Health, Overall, Problem } from './checks'
 import type { Status } from './dingtalk/registration'
+import type { Kind } from './events'
 import type { Files, Options, Outside, Who } from './fields'
 import type { Issue } from './issues'
 /** 人只给名字，key 是算出来的代号，不是钉钉 ID。 */
@@ -28,11 +29,14 @@ export type Scan = { n: number; botId: string; botName: string; status: Status |
 export type LoginStep = { n: number; status: 'ENV' | 'TOOL' | 'CODE' | 'WAITING' | 'SUCCESS' | 'EXPIRED' | 'OFFLINE' | 'DENIED' | 'ERROR'; qr: Scan['qr']; expiresAt: number; admin: string; message: string }
 /** 这台电脑上的钉钉登录，所有 bot 共用。who 是登录着的人；checked 之前还不知道有没有登录。 */
 export type Login = { checked: boolean; who: { name: string; org: string } | null; step: LoginStep | null }
+/** 个人事件的一个开关。on 是想开着；没开成时 why 写原因。lastAt 是最近一次收到的时间，0 是没有。 */
+export type EventRow = { id: Kind; status: 'off' | 'opening' | 'on' | 'failed'; on: boolean; why: string; lastAt: number }
 /** 面板停在哪一屏。放在后台，因为 Orca 里换一下标签页，面板就会整个重来。 */
 export type View = { at: 'list' } | { at: 'login' } | { at: 'connect'; botId: string }
 export type State = {
   checking: boolean; checkedAt: number; overall: Overall; problems: Problem[]; canKeep: boolean
   rows: BotRow[]; scan: Scan | null; view: View; login: Login; issues: Issue[]
+  events: EventRow[]; /** 个人事件存在哪，没存过就是空的。 */ personal: string
   /** 有凭据、但没交给任何 bot 的机器人（旧版可以只存凭据）。 */
   spare: { id: string; robotName: string }[]
   options: Options; root: string
@@ -75,7 +79,10 @@ export type WebActions = {
   'owner.code': { input: { id: string }; output: Done }
   'issues.clear': { output: Done }
   'options.save': { input: { values: Record<string, string> }; output: Done }
-  'wipe.all': { input: { agreed: boolean }; output: Done }
+  /** 打开、关闭一个个人事件的开关；没开成的再开一次也用它。 */
+  'event.set': { input: { id: string; on: boolean }; output: Done }
+  /** personal：收到的个人事件也删掉。 */
+  'wipe.all': { input: { agreed: boolean; personal?: boolean }; output: Done }
 }
 declare module 'orca' {
   interface PluginRequests extends Actions, PanelActions {}

@@ -70,6 +70,7 @@ export const ago = (t, now = Date.now()) => (now - t < 60000 ? '刚刚' : now - 
 export const left = (until, now = Date.now()) => { const s = Math.max(0, Math.round((until - now) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
 /** 发给同事的一段话。只写名字：钉钉里按名字找得到，按编号找不到。 @param {string} name */
 export const forColleague = (name) => `在钉钉顶部搜索「${name}」，点开就能直接问它。要加到群里：群设置 → 机器人 → 添加机器人，选「${name}」。`
+/** 个人事件的七个开关，编号也是图标的名字。 */
 export const EVENTS = /** @type {const} */ ([
   ['msg', '钉钉消息', '私聊与群聊新消息'], ['at', '@我的消息', '群里有人提到我'], ['mail', '邮件', '收到新钉钉邮件'], ['calendar', '日历', '日程邀请与变更'], ['stamp', '审批', '待审批与进度变化'], ['todo', '待办', '新指派与到期提醒'], ['video', '会议', '会议邀请与开始通知']])
 

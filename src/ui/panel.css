@@ -523,6 +523,7 @@ html.dark .qr-overlay {
   flex-shrink: 0;
 }
 
+/* 软底下面垫一层不透明的，所在的行变了颜色，字也看得清 */
 .issue-pill {
   display: inline-flex;
   align-items: center;
@@ -530,7 +531,7 @@ html.dark .qr-overlay {
   height: 24px;
   padding: 0 7px;
   border-radius: var(--radius-pill);
-  background: var(--warn-soft);
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-surface);
   color: var(--warn);
   font-size: 11.5px;
   font-weight: 600;
@@ -772,7 +773,7 @@ html.dark .qr-overlay {
 .new-badge {
   padding: 1px 6px;
   border-radius: var(--radius-pill);
-  background: var(--accent-soft);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-surface);
   color: var(--accent);
   font-size: 10.5px;
   font-weight: 600;
@@ -793,9 +794,9 @@ html.dark .qr-overlay {
   transition: filter 120ms;
 }
 .status-chip:hover { filter: brightness(0.94); }
-.status-chip.warn { background: var(--warn-soft); color: var(--warn); }
-.status-chip.danger { background: var(--danger-soft); color: var(--danger); }
-.status-chip.accent { background: var(--accent-soft); color: var(--accent); }
+.status-chip.warn { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-surface); color: var(--warn); }
+.status-chip.danger { background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--bg-surface); color: var(--danger); }
+.status-chip.accent { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-surface); color: var(--accent); }
 
 /* Bot Bottom Bar: Copy to Colleague + Copy ID + Manage */
 .bot-bottom {
@@ -840,6 +841,7 @@ html.dark .qr-overlay {
 }
 .copy-chip.primary-chip:hover {
   background: var(--accent-soft-strong);
+  color: var(--accent-hover);
 }
 .copy-chip.copied {
   background: var(--ok-soft);

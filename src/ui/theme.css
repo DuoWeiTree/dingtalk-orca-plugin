@@ -47,23 +47,23 @@
   --text-muted: #697180;
   --text-inverse: #FFFFFF;
 
-  --accent: #1D63ED;
+  --accent: #1B5DE0;
   --accent-hover: #1552CC;
-  --accent-fill: #1D63ED;
+  --accent-fill: #1B5DE0;
   --accent-fill-hover: #1552CC;
-  --accent-soft: rgba(29, 99, 237, 0.09);
-  --accent-soft-strong: rgba(29, 99, 237, 0.16);
+  --accent-soft: rgba(27, 93, 224, 0.09);
+  --accent-soft-strong: rgba(27, 93, 224, 0.16);
 
-  --ok: #0B8058;
-  --ok-soft: rgba(11, 128, 88, 0.10);
-  --warn: #A65E00;
-  --warn-soft: rgba(166, 94, 0, 0.10);
-  --warn-border: rgba(166, 94, 0, 0.30);
-  --danger: #CF2A48;
-  --danger-fill: #CF2A48;
+  --ok: #0A7550;
+  --ok-soft: rgba(10, 117, 80, 0.10);
+  --warn: #985600;
+  --warn-soft: rgba(152, 86, 0, 0.10);
+  --warn-border: rgba(152, 86, 0, 0.30);
+  --danger: #C12643;
+  --danger-fill: #C12643;
   --danger-fill-hover: #B3203B;
-  --danger-soft: rgba(207, 42, 72, 0.10);
-  --danger-border: rgba(207, 42, 72, 0.26);
+  --danger-soft: rgba(193, 38, 67, 0.10);
+  --danger-border: rgba(193, 38, 67, 0.26);
 
   --tooltip-bg: #1B1E24;
   --tooltip-text: #F4F5F7;
@@ -93,7 +93,7 @@ html.dark {
   --accent: #5B97FF;
   --accent-hover: #78ABFF;
   --accent-fill: #2E6FE8;
-  --accent-fill-hover: #3F7EF0;
+  --accent-fill-hover: #2864D8;
   --accent-soft: rgba(91, 151, 255, 0.14);
   --accent-soft-strong: rgba(91, 151, 255, 0.22);
 
@@ -102,11 +102,11 @@ html.dark {
   --warn: #F0A935;
   --warn-soft: rgba(240, 169, 53, 0.14);
   --warn-border: rgba(240, 169, 53, 0.34);
-  --danger: #F25C75;
+  --danger: #F56C83;
   --danger-fill: #D4314F;
-  --danger-fill-hover: #E3405E;
-  --danger-soft: rgba(242, 92, 117, 0.15);
-  --danger-border: rgba(242, 92, 117, 0.32);
+  --danger-fill-hover: #C02945;
+  --danger-soft: rgba(245, 108, 131, 0.15);
+  --danger-border: rgba(245, 108, 131, 0.32);
 
   --tooltip-bg: #2A2F3A;
   --tooltip-text: #F4F5F7;
@@ -189,7 +189,7 @@ textarea:focus-visible {
 .btn-secondary { background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-strong); }
 .btn-secondary:hover:not(:disabled) { background: var(--bg-subtle); }
 .btn-soft { background: var(--accent-soft); color: var(--accent); }
-.btn-soft:hover:not(:disabled) { background: var(--accent-soft-strong); }
+.btn-soft:hover:not(:disabled) { background: var(--accent-soft-strong); color: var(--accent-hover); }
 .btn-ghost { color: var(--text-secondary); }
 .btn-ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 .btn-danger { background: var(--danger-fill); color: #FFFFFF; }

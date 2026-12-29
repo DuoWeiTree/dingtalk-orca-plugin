@@ -2,8 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { explain, type Log } from './log'
 import { writePrivate } from './store/files'
-/** act：点一下能做什么。reconnect 重新扫码；retry 再试一次；settings 去设置里处理；空的就是只能看。 */
-export type Act = 'reconnect' | 'retry' | 'settings' | ''
+/** act：点一下能做什么。reconnect 重新扫码；retry 再试一次；settings 去设置里处理；events 去个人事件那一页；login 重新扫码登录；空的就是只能看。 */
+export type Act = 'reconnect' | 'retry' | 'settings' | 'events' | 'login' | ''
 /** 现在有的一个问题。key 一样就是同一个。 */
 export type Trouble = { key: string; source: string; level: 'danger' | 'warning'; badge: string; msg: string; act: Act; botId: string; id: string }
 export type Issue = Trouble & { at: number; /** 什么时候恢复的，0 是还没有。 */ endAt: number }

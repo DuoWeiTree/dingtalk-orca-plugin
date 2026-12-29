@@ -8,7 +8,9 @@ import { CONNECTING, health, machineProblems, overall, type Health, type Problem
 import { changeBinding, changeOptions, emptyConfig, isConfirmed, newBinding, readConfig, removeBinding, type Binding } from './config'
 import { checkCredentials, type Verdict } from './dingtalk/credentials'
 import { beginScan, waitScan, type End, type Robot } from './dingtalk/registration'
+import { findDws } from './dws'
 import { ACCESS_DEFAULTS, DEFAULTS, FIELDS, FILES, isOption, optionProblem, OUTSIDE, REPLY_MAX, SCANNER, WHO, wider, type Files, type Options, type Outside, type Who } from './fields'
+import { createEvents, isKind, NOTHING } from './events'
 import { homePaths, prepareHome, type Home } from './home'
 import { createIssues, type Trouble } from './issues'
 import { createLogin } from './login'
@@ -39,6 +41,8 @@ const REPLACED = '换了一个码'
 /** 插件自己的文件夹。 */
 const HERE = fileURLToPath(new URL('..', import.meta.url))
 const MINUTE = 60000
+/** 登录离到期还有这么久，就提醒重新扫码。平常 dws 会自己续，续不上才走到这一步。 */
+const EXPIRING = 5 * 24 * 60 * MINUTE
 let stop = (): Promise<void> => Promise.resolve()
 export function deactivate(): Promise<void> { return stop() }
 
@@ -50,10 +54,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** 开着的时候新发现的 bot，和发现的时间。null 是还没拿到过列表。 */
   let known: Map<string, number> | null = null, problems: Problem[] = [], spare: State['spare'] = [], version = 1, scans = 0
   const issues = createIssues(log)
-  let state: State = { checking: true, checkedAt: 0, overall: { text: '钉钉：正在检查', tone: 'warning' }, problems: [], canKeep: false, rows: [], scan: null, view: { at: 'list' }, login: { checked: false, who: null, step: null }, issues: [], spare: [], options: { ...DEFAULTS }, root: '' }
+  let state: State = { checking: true, checkedAt: 0, overall: { text: '钉钉：正在检查', tone: 'warning' }, problems: [], canKeep: false, rows: [], scan: null, view: { at: 'list' }, login: { checked: false, who: null, step: null }, issues: [], events: NOTHING, personal: '', spare: [], options: { ...DEFAULTS }, root: '' }
   const crashed = (e: unknown): void => { log.say(`插件自己出错，要退出了：${explain(e)} ${(e as Error)?.stack ?? ''}`); run?.crashed(e) }
   process.on('uncaughtExceptionMonitor', crashed) // 只记下来，照样退出，由 Orca 拉起
-  stop = async () => { alive = false; login.stop(); clearInterval(guard); clearTimeout(soon); watcher.stop(); process.off('uncaughtExceptionMonitor', crashed); parting?.(); scanning?.abort(); await Promise.all([web.stop(), ...[...links.values()].map((x) => x.link.stop(1500))]); run?.stopped() }
+  stop = async () => { alive = false; login.stop(); clearInterval(guard); clearTimeout(soon); watcher.stop(); process.off('uncaughtExceptionMonitor', crashed); parting?.(); scanning?.abort(); await Promise.all([web.stop(), events.stop(), ...[...links.values()].map((x) => x.link.stop(1500))]); run?.stopped() }
   const view = (f: Fact): Connection => {
     const { b } = f, link = links.get(b.id)?.link, h: Health = health(b, f.hasSecret, f.verdict, f.bot, link?.status().live ?? null)
     return { id: b.id, robotName: robotName(b), named: !!b.robot?.name, robotId: link?.status().robotCode || b.robot?.clientId || '', health: h, ownerName: b.owner?.name ?? '', confirmed: isConfirmed(b), who: b.access.who, files: b.access.files, list: b.access.list.map(person), outside: b.access.outside, reply: b.access.reply, live: link ? traffic(link) : null }
@@ -71,14 +75,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   let panelAt = 0, greeted = false
   /** 刚启动、第一次检查还没做完时 state 里还是默认值，所以直接读设置文件。 */
   const settings = (): Options => { try { return load().options } catch (e) { log.say(`登录时读设置失败，先用上次的：${explain(e)}`); return state.options } }
-  const login = createLogin({ options: settings, log, changed: (l) => show({ login: l }) })
+  const login = createLogin({ options: settings, log, changed: (l) => show({ login: l }), who: (w) => events.account(w), before: () => events.hold() })
+  const events = createEvents({ limits: () => (state.checkedAt && !state.problems.some((p) => p.id === 'home') ? state.options : null), cli: () => findDws(settings().dwsCli), log, changed: refresh, look: () => { void login.look() } })
   /** 刚启动时没登录，就停在登录那一屏。回了列表就不再自动跳。 */
   async function greet(): Promise<void> { if (greeted) return; greeted = true; if (await login.look() && alive && !login.now().who && state.view.at === 'list') { show({ view: { at: 'login' } }); begin() } }
   const begin = (): void => { const l = login.now(); if (state.view.at === 'login' && l.checked && !l.step && Date.now() - panelAt < 8000) login.start() }
   let bar = '', later: NodeJS.Timeout | undefined
   /** 现在有哪些问题：整台电脑的、每个连接的、最近没做成的。 */
   function troubles(linked: Fact[]): Trouble[] {
-    return [...problems.map((p): Trouble => ({ key: p.id, source: p.title, level: p.tone === 'danger' ? 'danger' : 'warning', badge: '待处理', msg: `${p.detail}。${p.how}`.replace(/。。/g, '。'), act: 'retry', botId: '', id: '' })),
+    const until = login.until(), soon = until && until - Date.now() < EXPIRING ? new Date(until) : null
+    return [...(soon ? [{ key: 'login.until', source: '钉钉登录', level: 'warning' as const, badge: '快到期', msg: `${soon.getMonth() + 1} 月 ${soon.getDate()} 日到期，请重新扫码登录`, act: 'login' as const, botId: '', id: '' }] : []), ...events.troubles(), ...problems.map((p): Trouble => ({ key: p.id, source: p.title, level: p.tone === 'danger' ? 'danger' : 'warning', badge: '待处理', msg: `${p.detail}。${p.how}`.replace(/。。/g, '。'), act: 'retry', botId: '', id: '' })),
       ...linked.flatMap((f): Trouble[] => {
         const c = view(f), h = c.health, x = { source: f.bot?.name ?? f.b.bot!.name, botId: f.b.bot!.id, id: f.b.id }, t = c.live?.trouble
         return [...(h.tone === 'success' || h.word === CONNECTING ? [] : [{ ...x, key: `${f.b.id}:${h.word}`, level: h.tone, badge: h.word, msg: `${h.detail}。${h.how}`.replace(/。。/g, '。'), act: h.act }]), ...(t ? [{ ...x, key: `${f.b.id}:${t.at}`, level: 'warning' as const, badge: '没做成', msg: t.text, act: '' as const }] : [])]
@@ -91,7 +97,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const row = (id: string, name: string, bot: Bot | null | undefined, f: Fact | null): BotRow => ({ botId: id, botName: name, paused: bot?.paused ?? false, gone: bot === null, foundAt: known?.get(id) ?? 0, connection: f && view(f) })
     const rows = [...linked.map((f) => row(f.b.bot!.id, f.bot?.name ?? f.b.bot!.name, f.bot, f)), ...here.filter((x) => !used.has(x.id)).map((x) => row(x.id, x.name, x, null))]
     issues.sync(troubles(linked))
-    show({ ...patch, problems, spare, rows, issues: issues.all(), overall: overall(problems, rows.flatMap((r) => (r.connection ? [r.connection.health] : []))) }); void statusBar()
+    show({ ...patch, problems, spare, rows, issues: issues.all(), events: events.rows(), personal: events.place(), overall: overall(problems, rows.flatMap((r) => (r.connection ? [r.connection.health] : []))) }); void statusBar()
   }
   /** 收发情况变了：重新拼一遍。攒一下再发，免得消息多时把界面刷爆。 */
   function refresh(): void { later ??= setTimeout(() => { later = undefined; if (alive && !state.checking) compose() }, 300) } // 正在检查：检查完会一起更新
@@ -178,6 +184,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** 该收消息却没在收的，隔一会儿再试一次，越隔越久。例如刚开机时密码库还没解开。 */
   const guard = setInterval(() => {
     if (!alive || state.checking) return
+    if (events.active()) login.here() // 在收本人的事件：登录没了、换人了，要知道
     const idle = [...facts.values()].filter((f) => f.b.robot && f.hasSecret && f.bot !== null && isConfirmed(f.b) && f.verdict?.kind !== 'rejected' && !links.has(f.b.id)), stuck = idle.length || (facts.size && state.problems.some((p) => p.id === 'bots' || p.id === 'keyring'))
     if (Date.now() - lookedAt > MINUTE / 2) void lookAgain('')
     if (!stuck) { failed = 0; next = 0; return }
@@ -356,6 +363,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!link) return no('这个连接还没在收消息，请先处理好它的问题'); link.ask(); return { ok: true, message: '口令好了' }
     }, async () => compose()),
     'issues.clear': () => act('清空已恢复', async () => { issues.clear(); return { ok: true, message: '已清空已恢复记录' } }, async () => compose()),
+    'event.set': (input) => (isKind(input?.id) && typeof input.on === 'boolean' ? Promise.resolve(events.set(input.id, input.on)) : Promise.resolve(no('没有这个开关'))),
     /** 全部删掉，像刚装上一样。只删自己的那几样，不动文件夹里别的东西。 */
     'wipe.all': (input) => act('删除全部设置和记录', async () => {
       if (input?.agreed !== true) return no('没有确认，什么都没删')
@@ -364,7 +372,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const { config, broken } = readConfig(home.config), dirs = existsSync(home.data) ? readdirSync(home.data) : [], ids = new Set([...config.bindings.map((b) => b.id), ...links.keys(), ...facts.keys(), ...dirs]), left: string[] = []
       const tryIt = async (what: string, job: () => unknown): Promise<void> => { try { await job() } catch (e) { log.say(`${what}没删成：${explain(e)}`); left.push(what) } }
       for (const id of ids) { await tryIt('一个连接的记录', () => forget(id, config.options.orcaCli)); await tryIt('一个密钥', () => clearSecret(orca, id)) }
-      await tryIt('等扫码的记录', () => clearPending(orca)); await tryIt('设置文件', () => { for (const f of [home!.config, home!.run, home!.issues]) rmSync(f, { force: true }) }); await tryIt('消息记录', () => rmSync(home!.data, { recursive: true, force: true }))
+      await tryIt('个人事件', () => events.wipe(input.personal === true)); await tryIt('等扫码的记录', () => clearPending(orca)); await tryIt('设置文件', () => { for (const f of [home!.config, home!.run, home!.issues]) rmSync(f, { force: true }) }); await tryIt('消息记录', () => rmSync(home!.data, { recursive: true, force: true }))
       await tryIt('日志', () => { for (const f of readdirSync(home!.logs)) if (/^\d{4}-\d\d-\d\d\.log$/.test(f)) rmSync(path.join(home!.logs, f)) }); issues.reset(); show({ scan: null, view: { at: 'list' } })
       if (left.length) return no(`有几样没删成：${[...new Set(left)].join('、')}。请看日志，再试一次`)
       return { ok: true, message: `都删了，和刚装上时一样${broken ? '。设置文件原来是坏的，可能有密钥没认出来，留在系统密码库里' : ''}` }

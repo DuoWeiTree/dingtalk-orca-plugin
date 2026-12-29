@@ -1,0 +1,127 @@
+// 本人收到的消息、邮件、日程这些，存在这台电脑上。每个钉钉账号一个文件夹：一个数据库、附件，和写明是谁的小文件。只有本人能读。
+import { createHash } from 'node:crypto'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
+import { explain, type Log } from '../log'
+import { writePrivate } from './files'
+/** 所有账号的都在这下面。放在 dws 自己的文件夹旁边，它登录、退出、升级都不会动这里。 */
+export const inboxRoot = (): string => path.join(process.env.DWS_CONFIG_DIR || path.join(process.env.HOME || homedir(), '.dws'), 'orca-dingtalk')
+const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
+export const inboxDir = (corpId: string, userId: string): string => path.join(inboxRoot(), hash(`${corpId}:${userId}`))
+const DB = 'inbox.db', VERSION = 1, DAY = 86400000
+/** 原样留着、出错时核对用的，只留这么多天。 */
+const RAW_DAYS = 30
+/** 对象各一张表。at 是钉钉说的时间，新的盖旧的；detail 是另外查到的详情。raw 是收到的每一条的留痕；chores 是还要再查一次的。 */
+const TABLES = `
+CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY, at INTEGER NOT NULL, name TEXT);
+CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, at INTEGER NOT NULL, title TEXT, single INTEGER);
+CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, at INTEGER NOT NULL, conversation_id TEXT, sender_id TEXT, sender TEXT, text TEXT, at_me INTEGER NOT NULL DEFAULT 0, quoted TEXT, forwarded TEXT, filled INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id, at); CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender_id, at); CREATE INDEX IF NOT EXISTS messages_at ON messages(at);
+CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY, at INTEGER NOT NULL, message_id TEXT NOT NULL, name TEXT, file TEXT, size INTEGER);
+CREATE TABLE IF NOT EXISTS mails(id TEXT PRIMARY KEY, at INTEGER NOT NULL, email TEXT, subject TEXT, detail TEXT);
+CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, at INTEGER NOT NULL, title TEXT, change TEXT, detail TEXT);
+CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY, at INTEGER NOT NULL, title TEXT, status TEXT, result TEXT, process_code TEXT, created INTEGER, finished INTEGER);
+CREATE TABLE IF NOT EXISTS todos(id TEXT PRIMARY KEY, at INTEGER NOT NULL, subject TEXT, description TEXT, status INTEGER, due INTEGER, creator_id TEXT, executor_ids TEXT, deleted INTEGER);
+CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY, at INTEGER NOT NULL, title TEXT, room_code TEXT, status TEXT, inviter TEXT, invited INTEGER, started INTEGER, ended INTEGER);
+CREATE TABLE IF NOT EXISTS raw(id TEXT PRIMARY KEY, at INTEGER NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chores(kind TEXT NOT NULL, id TEXT NOT NULL, arg TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL, PRIMARY KEY(kind, id));
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);`
+const AGED = ['people', 'conversations', 'messages', 'attachments', 'mails', 'schedules', 'approvals', 'todos', 'meetings'] as const
+type Table = 'people' | 'conversations' | 'mails' | 'schedules' | 'approvals' | 'todos' | 'meetings'
+export type Rec = Record<string, unknown>
+class Odd extends Error {}
+export type Chore = { kind: 'file' | 'mail' | 'schedule'; id: string; arg: string; tries: number }
+/** 入会凭证、口令这类，存之前去掉。会议邀请里带着 sdk_token，拿到它就能进会。 */
+const SECRET = /^sdk|token|secret|credential|passw|ticket|access_?key/i
+export const clean = (v: unknown): unknown => (Array.isArray(v) ? v.map(clean) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !SECRET.test(k)).map(([k, x]) => [k, clean(x)])) : v)
+const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''), num = (v: unknown): number => (Number.isFinite(Number(v)) ? Number(v) : 0)
+/** 钉钉写的时间不带时区，都是北京时间。 */
+export const beijing = (ms: number): string => new Date(ms + 8 * 3600000).toISOString().slice(0, 19)
+const fromBeijing = (s: string): number => Date.parse(`${s.replace(' ', 'T')}+08:00`) || 0
+/** 在查到的详情里找一个名字，不管套了几层：各版本的 dws 套法不一样。 */
+function dig(v: unknown, names: string[]): string {
+  if (!v || typeof v !== 'object') return ''
+  for (const n of names) { const x = (v as Rec)[n]; if (typeof x === 'string' && x) return x }
+  for (const x of Object.values(v)) { const y = dig(x, names); if (y) return y } return ''
+}
+export type Inbox = Awaited<ReturnType<typeof openInbox>>
+export const hasInbox = (dir: string): boolean => existsSync(path.join(dir, DB))
+export async function openInbox(dir: string, whose: { name: string; org: string }, log: Log) {
+  const { DatabaseSync: Database } = await import('node:sqlite'), f = path.join(dir, DB), files = path.join(dir, 'attachments')
+  for (const d of [inboxRoot(), dir, files]) { mkdirSync(d, { recursive: true, mode: 0o700 }); if (process.platform !== 'win32') chmodSync(d, 0o700) }
+  closeSync(openSync(f, 'a', 0o600)); if (process.platform !== 'win32') chmodSync(f, 0o600) // 先建好空文件：数据库旁边的临时文件会照它的权限来
+  const db: DatabaseSync = new Database(f)
+  try {
+    db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=3000'); const v = num((db.prepare('PRAGMA user_version').get() as Rec).user_version); if (v > VERSION) throw new Error('是更新的插件写的，这一版看不懂')
+    db.exec(`${TABLES} PRAGMA user_version=${VERSION}`); writePrivate(path.join(dir, 'whose.json'), JSON.stringify(whose, null, 2) + '\n')
+  } catch (e) { db.close(); throw e }
+  const run = (sql: string, ...a: SQLInputValue[]): number => Number(db.prepare(sql).run(...a).changes)
+  /** 记一个对象。钉钉送来的先后不一定对：新的盖旧的，旧的只补空着的。空的不写。 */
+  function put(table: Table, id: string, at: number, x: Rec): void {
+    const got = Object.entries(x).filter((e): e is [string, SQLInputValue] => e[1] !== undefined && e[1] !== null && e[1] !== ''), old = db.prepare(`SELECT at FROM ${table} WHERE id=?`).get(id) as { at: number } | undefined
+    if (!old) { run(`INSERT INTO ${table}(id,at${got.map(([k]) => ',' + k).join('')}) VALUES(?,?${',?'.repeat(got.length)})`, id, at, ...got.map(([, v]) => v)); return }
+    const newer = at >= old.at; run(`UPDATE ${table} SET at=max(at,?)${got.map(([k]) => (newer ? `,${k}=?` : `,${k}=coalesce(${k},?)`)).join('')} WHERE id=?`, at, ...got.map(([, v]) => v), id)
+  }
+  const chore = (kind: Chore['kind'], id: string, arg = ''): void => { run('INSERT OR IGNORE INTO chores(kind,id,arg,next) VALUES(?,?,?,?)', kind, id, arg, Date.now()) }
+  type Msg = { id: string; at: number; conv: string; single: boolean | null; title: string; senderId: string; sender: string; text: string; me: boolean; quoted?: unknown; forwarded?: unknown; filled: boolean }
+  /** 同一条可能来两三次：全部消息里一次、@我 里一次、补的时候又一次。只存一份，@ 过就记着。 */
+  function message(m: Msg): boolean {
+    const fresh = !db.prepare('SELECT 1 FROM messages WHERE id=?').get(m.id), json = (v: unknown): string | null => (v ? JSON.stringify(clean(v)) : null)
+    run('INSERT INTO messages(id,at,conversation_id,sender_id,sender,text,at_me,quoted,forwarded,filled) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET at_me=max(at_me,excluded.at_me)', m.id, m.at, m.conv, m.senderId, m.sender, m.text, m.me ? 1 : 0, json(m.quoted), json(m.forwarded), m.filled ? 1 : 0)
+    if (m.conv) put('conversations', m.conv, m.at, { title: m.title, ...(m.single !== null && { single: m.single ? 1 : 0 }) }); if (m.senderId) put('people', m.senderId, m.at, { name: m.sender })
+    if (fresh && /(fileId|mediaId|resourceId)\s*[:=]/.test(m.text)) chore('file', m.id); return fresh
+  }
+  const raw = (type: string, id: string, at: number, r: Rec): boolean => run('INSERT OR IGNORE INTO raw(id,at,type,body) VALUES(?,?,?,?)', `${type}:${id}`, at, type, JSON.stringify(clean(r))) > 0
+  function one(r: Rec): boolean {
+    const type = str(r.type), at = num(r.event_time) || num(r.timestamp) || Date.now(), im = type.startsWith('user_im_message_receive'), id = im ? str(r.message_id) : str(r.biz_id) || str(r.event_id)
+    const object = str(im ? r.message_id : /^user_mail/.test(type) ? r.message_id : /^user_calendar/.test(type) ? r.calendar_event_id : /^user_oa/.test(type) ? r.process_instance_id : /^user_todo/.test(type) ? r.task_id : r.room_id || r.biz_id); if (!object || r.projection_error) throw new Odd(`少了要紧的字段${r.projection_error ? `（${str(r.projection_error)}）` : ''}`)
+    if (!raw(type, id, at, r)) return false
+    if (im) { message({ id: object, at, conv: str(r.conversation_id), single: type.includes('o2o') ? true : /group|_at$/.test(type) ? false : null, title: '', senderId: str(r.sender_open_dingtalk_id), sender: str(r.sender), text: str(r.content), me: type.endsWith('_at'), quoted: r.quoted_message, forwarded: r.forward_messages, filled: false }) }
+    else if (/^user_mail/.test(type)) { put('mails', object, at, { email: str(r.email) }); chore('mail', object, str(r.email)) }
+    else if (/^user_calendar/.test(type)) { const c = str(r.change_type); put('schedules', object, at, { change: c }); if (c !== 'eventCancelled') { run("DELETE FROM chores WHERE kind='schedule' AND id=?", object); chore('schedule', object, str(r.calendar_id)) } }
+    else if (/^user_oa/.test(type)) put('approvals', object, at, { title: str(r.title), status: str(r.status), result: str(r.result), process_code: str(r.process_code), created: num(r.create_time) || null, finished: num(r.finish_time) || null })
+    else if (/^user_todo/.test(type)) put('todos', object, at, { subject: str(r.subject), description: str(r.description), status: r.status_stage === undefined || r.status_stage === null ? null : num(r.status_stage), due: num(r.plan_finish_date) || null, creator_id: str(r.creator_id), executor_ids: Array.isArray(r.executor_ids) ? JSON.stringify(r.executor_ids) : null, deleted: type.endsWith('_delete') ? 1 : null })
+    else put('meetings', object, at, { title: str(r.title), room_code: str(r.room_code), status: str(r.status), inviter: str(r.inviter_nick_name), invited: num(r.invite_time) || null, started: num(r.started_time) || null, ended: num(r.end_time) || null })
+    return true
+  }
+  const whole = <T>(job: () => T): T => { db.exec('BEGIN'); try { const r = job(); db.exec('COMMIT'); return r } catch (e) { db.exec('ROLLBACK'); throw e } }
+  const folder = (messageId: string): string => path.join(files, hash(messageId))
+  return {
+    dir,
+    get: (k: string): string => (db.prepare('SELECT v FROM meta WHERE k=?').get(k) as { v: string } | undefined)?.v ?? '',
+    set(k: string, v: string): void { if (v) run('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, v); else run('DELETE FROM meta WHERE k=?', k) },
+    /** 存一条事件。返回是不是新的；缺了要紧的字段，留下原文再抛错，以后还查得到。 */
+    save(r: Rec): boolean { try { return whole(() => one(r)) } catch (e) { if (e instanceof Odd) { raw(str(r.type), str(r.event_id) || str(r.biz_id) || String(Date.now()), Date.now(), r); e.message += '，只留了原文' } throw e } },
+    /** 存一批从聊天记录里翻出来的，返回一共几条、几条是新的。me：都是 @ 我的。 */
+    fill: (out: Rec, me: boolean): { all: number; fresh: number } => whole(() => {
+      const list = (out.result as Rec | undefined)?.conversationMessagesList; if (!Array.isArray(list)) throw new Error('回应里没有聊天记录'); let all = 0, fresh = 0
+      for (const c of list as Rec[]) for (const m of (Array.isArray(c.messages) ? c.messages : []) as Rec[]) {
+        const id = str(m.openMessageId) || str(m.messageId); if (!id) continue; all++; const one = m.singleChat ?? c.singleChat
+        if (message({ id, at: fromBeijing(str(m.createTime)) || Date.now(), conv: str(m.openConversationId) || str(c.openConversationId), single: typeof one === 'boolean' ? one : null, title: str(c.title), senderId: str(m.senderOpenDingTalkId), sender: str(m.sender), text: str(m.content) || str(m.text), me, filled: true })) fresh++
+      } return { all, fresh }
+    }),
+    next: (): Chore | undefined => db.prepare('SELECT kind,id,arg,tries FROM chores WHERE next<=? ORDER BY next LIMIT 1').get(Date.now()) as Chore | undefined,
+    done(c: Chore): void { run('DELETE FROM chores WHERE kind=? AND id=?', c.kind, c.id) },
+    later(c: Chore, ms: number): void { run('UPDATE chores SET tries=tries+1, next=? WHERE kind=? AND id=?', Date.now() + ms, c.kind, c.id) },
+    detail(c: Chore, x: unknown): void { const [t, col, names] = c.kind === 'mail' ? ['mails', 'subject', ['subject']] as const : ['schedules', 'title', ['summary', 'title', 'subject']] as const; run(`UPDATE ${t} SET detail=?, ${col}=coalesce(nullif(?,''),${col}) WHERE id=?`, JSON.stringify(clean(x)), dig(x, [...names]), c.id) },
+    /** 收下一个下载好的附件，挪到这条消息自己的文件夹里。太大的不留，只记名字和大小。 */
+    keep(messageId: string, from: string, max: number): 'kept' | 'big' {
+      const name = path.basename(from), size = statSync(from).size, big = size > max, to = path.join(folder(messageId), name); if (!big) { mkdirSync(folder(messageId), { recursive: true, mode: 0o700 }); chmodSync(from, 0o600); renameSync(from, to) }
+      const at = (db.prepare('SELECT at FROM messages WHERE id=?').get(messageId) as { at: number } | undefined)?.at ?? Date.now(); run('INSERT OR REPLACE INTO attachments(id,at,message_id,name,file,size) VALUES(?,?,?,?,?,?)', `${messageId}/${name}`, at, messageId, name, big ? null : path.relative(dir, to), size); return big ? 'big' : 'kept'
+    },
+    /** 清掉过期的。 */
+    trim(days: number): void {
+      const until = Date.now() - days * DAY, old = db.prepare('SELECT DISTINCT message_id FROM attachments WHERE at<?').all(until) as { message_id: string }[]; for (const x of old) rmSync(folder(x.message_id), { recursive: true, force: true })
+      const n = whole(() => AGED.reduce((s, t) => s + run(`DELETE FROM ${t} WHERE at<?`, until), 0) + run('DELETE FROM raw WHERE at<?', Date.now() - Math.min(RAW_DAYS, days) * DAY)); if (n) log.say(`清掉过期的个人事件 ${n} 条，附件 ${old.length} 份`)
+    },
+    count: (table: string, where = '1=1'): number => num((db.prepare(`SELECT count(*) n FROM ${table} WHERE ${where}`).get() as Rec).n), all: (sql: string): Rec[] => db.prepare(sql).all() as Rec[],
+    close(): void { try { db.close() } catch (e) { log.say(`个人事件的数据库没关好：${explain(e)}`) } }
+  }
+}
+/** 所有账号的开关都关掉，下次谁登录都不会自己开始收。收到的东西不动。 */
+export async function switchOff(log: Log): Promise<void> {
+  const root = inboxRoot(); if (!existsSync(root)) return; const { DatabaseSync: Database } = await import('node:sqlite')
+  for (const d of readdirSync(root)) { const f = path.join(root, d, DB); if (!existsSync(f)) continue; const db = new Database(f); try { db.exec('DELETE FROM meta') } finally { db.close() } log.say('关掉了一个账号的个人事件开关') }
+}

@@ -1,5 +1,5 @@
 // 本机网页：每秒问一次后台有没有变化，把点的按钮告诉后台。通行证只留在这个标签页里。
-import { arrows, copy, draw, html, tips, toast } from './common.js'
+import { arrows, copy, draw, EVENTS, html, tips, toast } from './common.js'
 import { chosen, page, TABS, wipeAsk } from './web-view.js'
 /** @import { FieldView, State, WebActions, Actions, Done } from '../protocol' */
 /** @import { Ui } from './web-view.js' */
@@ -23,7 +23,12 @@ async function act(name, input = {}) {
 async function pull() {
   const r = await call(`/api/state?v=${version}`); if (r.status === 401) { end('通行证作废了'); return } if (r.status === 204) return
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
-  const x = /** @type {{ v: number; state: State; fields: FieldView[] }} */ (await r.json()); version = x.v; state = x.state; fields = x.fields; show()
+  const x = /** @type {{ v: number; state: State; fields: FieldView[] }} */ (await r.json()); version = x.v; state = x.state; fields = x.fields; show(); settled()
+}
+/** 刚点过、还没有结果的开关。有结果了说一声；没开成的，那一行自己写着原因。 @type {Map<string, boolean>} */
+const waiting = new Map()
+function settled() {
+  for (const [id, on] of waiting) { const e = state?.events.find((x) => x.id === id), name = EVENTS.find((x) => x[0] === id)?.[1]; if (e?.status === (on ? 'on' : 'off')) toast(`${name}：${on ? '已打开' : '已关闭'}`); if (e?.status !== 'opening') waiting.delete(id) }
 }
 const input = (/** @type {string} */ find) => /** @type {HTMLInputElement | null} */ (document.querySelector(find)), prefs = () => /** @type {HTMLInputElement[]} */ (Array.from(document.querySelectorAll('[data-in=pref]')))
 /** 存好以后，把填过的框换成存下的值。 */
@@ -47,12 +52,13 @@ const acts = {
   manual: () => change({ manual: !ui.manual, eye: false }), eye: () => change({ eye: !ui.eye }),
   join: async () => { const [bot, id, key] = ['#m-bot', '#m-id', '#m-key'].map(input); if (!bot || !id || !key) return; const r = await act('connect.manual', { botId: bot.value, clientId: id.value, clientSecret: key.value }); if (r.ok) { const b = bot.value; id.value = key.value = ''; change({ manual: false, eye: false, bot: b }) } },
   spare: async (d) => { const bot = input('#m-bot'); if (!bot) return; const b = bot.value, r = await act('connect.spare', { botId: b, id: d.id }); if (r.ok) change({ manual: false, bot: b }) },
+  event: async (d) => { if (!d.v || !d.id) return; const on = d.v === 'on', r = await act('event.set', { id: d.id, on }); if (r.ok) { waiting.set(d.id, on); settled() } },
   prefs: async () => { const r = await act('options.save', { values: Object.fromEntries(prefs().map((i) => [i.dataset.pref, i.value])) }); if (r.ok) { change({ dirty: false }); refill() } },
   defaults: async () => { const r = await act('options.save', { values: Object.fromEntries(fields.map((f) => [f.key, ''])) }); if (r.ok) { change({ dirty: false }); refill() } },
   filter: (d) => change({ filter: d.v ?? 'all' }), clear: () => act('issues.clear'), retry: () => act('check.run'), 'to-panel': () => toast('请在 Orca 右侧边栏点「重连」扫码'),
   switch: () => toast('请在 Orca 侧边栏扫码切换账号'), leave: () => change({ leaving: !ui.leaving }), 'login-out': async () => { await act('login.out'); change({ leaving: false }) },
   wipe: () => { if (!state) return; wiping = false; draw(dialog, ''); draw(dialog, wipeAsk(state, false)); dialog.showModal() },
-  'wipe-no': () => dialog.close(), 'wipe-yes': async () => { const r = await act('wipe.all', { agreed: wiping }); dialog.close(); if (r.ok) change({ bot: '', want: '', manual: false }) }
+  'wipe-no': () => dialog.close(), 'wipe-yes': async () => { const r = await act('wipe.all', { agreed: wiping, personal: input('#wipe-personal')?.checked ?? false }); dialog.close(); if (r.ok) change({ bot: '', want: '', manual: false }) }
 }
 const failed = (/** @type {unknown} */ e) => { console.error(e); toast(`没做成：${e instanceof Error ? e.message : String(e)}`) }
 let running = false
