@@ -1,0 +1,62 @@
+// 给 agent 的技能：插件在运行就在，停了就收走；只动自己放的；上次没收走的、旧版留下的，启动时换新。
+import { assert } from 'orca/testing'
+import { execFile } from 'node:child_process'
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import net from 'node:net'
+import path from 'node:path'
+import { createSkill, MARK, same, SKILL } from '../src/skill'
+import { until } from './box'
+import { pc, say, test } from './events-box'
+import { tmp } from './help'
+const HOME = process.env.HOME!, AG = path.join(HOME, '.agents/skills'), CL = path.join(HOME, '.claude/skills'), BOTH = [AG, CL].map((d) => path.join(d, SKILL)), SRC = path.resolve('skills', SKILL), OTHERS = path.join(AG, 'dingtalk-chat/SKILL.md')
+const fresh = (claude = true): void => { for (const d of ['.agents', '.claude']) rmSync(path.join(HOME, d), { recursive: true, force: true }); if (claude) mkdirSync(CL, { recursive: true }); mkdirSync(path.dirname(OTHERS), { recursive: true }); writeFileSync(OTHERS, '别人的') }
+const there = (p: string): boolean => { try { lstatSync(p); return true } catch { return false } }, links = (): (string | null)[] => BOTH.map((p) => (there(p) ? readlinkSync(p) : null)), kept = (): void => assert.equal(readFileSync(OTHERS, 'utf8'), '别人的')
+const refuse = (): never => { throw Object.assign(new Error('不许'), { code: 'EPERM' }) }
+/** 一台电脑：自己的设置文件夹 root，这一版的源文件 src。one 是一次启动。 */
+function pcs(link?: (s: string, a: string) => void) {
+  const root = tmp(), src = path.join(tmp(), SKILL), said: string[] = [], log = { say: (s: string) => said.push(s) } as never; cpSync(SRC, src, { recursive: true })
+  const one = (from = src, by = link) => { const s = createSkill({ log, src: from, ...(by && { link: by }) }); return { ...s, place: () => s.place(path.join(root, 'skill.json'), path.join(root, 'skill')) } }
+  return { root, src, one, said: () => said.join('\n'), record: () => (existsSync(path.join(root, 'skill.json')) ? JSON.parse(readFileSync(path.join(root, 'skill.json'), 'utf8')) as Record<string, string> : null) }
+}
+
+test('默认模式下也有；换模式、全部删除都还在；停了就收走，而且最先收；再启动又有；别的技能不动', async () => {
+  fresh(); const b = await pc({}, {}, 'new'); await until('放好了', () => links().every((l) => l === SRC)); assert.equal((await b.state()).mode, 'off')
+  const text = (): string => readFileSync(path.join(BOTH[1]!, 'SKILL.md'), 'utf8'), was = text(); await b.mode('copilot'); await b.is('todo', 'on'); assert.equal(text(), was); await b.mode('off'); await until('默认', async () => (await b.state()).mode === 'off'); assert.deepEqual(links(), [SRC, SRC])
+  rmSync(BOTH[0]!); await b.ask('check.run'); assert.deepEqual(links(), [SRC, SRC]); await b.ask('wipe.all', { agreed: true }); assert.deepEqual(links(), [SRC, SRC])
+  const going = b.stop(); assert.deepEqual(links(), [null, null], '一叫停就要收走，不等别的收尾'); await going; assert.ok(!existsSync(path.join(b.root, 'skill.json'))); assert.match(b.logs(), /技能收走了/); kept()
+  await b.start(); await until('又放好了', () => links().every((l) => l === SRC)); await b.stop(); assert.deepEqual(links(), [null, null]); kept()
+})
+test('照技能里的命令真的问得到；没有监听时文件不存在，照技能说的改用 dws', async () => {
+  fresh(); const b = await pc(), cmd = (): string => readFileSync(path.join(BOTH[1]!, 'SKILL.md'), 'utf8').match(/```sh\n(.+)\n```/)![1]!.replaceAll('$HOME/.dingtalk-orca', b.root).replace('2026-01-31', '2020-01-01'), run = () => new Promise<{ code: number; out: string }>((ok) => { execFile('/bin/sh', ['-c', cmd()], (e, out, err) => ok({ code: Number(e?.code ?? 0), out: out + err })) })
+  await until('放好了', () => there(BOTH[1]!)); assert.notEqual((await run()).code, 0); await b.open('dm'); b.dws.feed(say('o2o_all', '盘点表明天给您', { sender: '张三' })); await b.rows('messages', 1); const r = await until('查到', async () => { const x = await run(); return x.code === 0 && (JSON.parse(x.out) as { ok: boolean; items: { text: string }[] }) }); assert.deepEqual([r.ok, r.items.map((x) => x.text)], [true, ['盘点表明天给您']])
+  // 有人连着不放，停的时候也不等他
+  const { port } = new URL(readFileSync(path.join(b.root, 'ask.conf'), 'utf8').match(/url = "(.+)"/)![1]!), s = net.connect(Number(port), '127.0.0.1'), shut = new Promise((ok) => { s.on('error', () => {}).on('close', ok) }); await new Promise((ok) => { s.write('GET / HTTP/1.1\r\n', ok) }); const t0 = Date.now(); await b.stop(); await shut; assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0}ms`)
+})
+test('上次没收走的换成这一版：指向旧版本的、已经断掉的、0.3.1 指向设置文件夹的和复制的；旧的源文件一起清掉', () => {
+  fresh(); const c = pcs(), gone = path.join(tmp(), '旧版本', SKILL), file = path.join(c.root, 'skill.json'); for (const d of BOTH) symlinkSync(gone, d); writeFileSync(file, JSON.stringify(Object.fromEntries(BOTH.map((d) => [d, gone])))); let s = c.one(); s.place(); assert.deepEqual(links(), [c.src, c.src]); assert.deepEqual(c.record(), Object.fromEntries(BOTH.map((d) => [d, c.src]))); assert.match(c.said(), /收走上次留下的技能/); s.drop(); assert.equal(c.record(), null)
+  const own = path.join(c.root, 'skill', SKILL); mkdirSync(own, { recursive: true }); writeFileSync(path.join(own, 'SKILL.md'), `旧的\n${MARK}\n`); symlinkSync(own, BOTH[0]!); mkdirSync(BOTH[1]!); writeFileSync(path.join(BOTH[1]!, 'SKILL.md'), `旧的\n${MARK}\n`); s = c.one(); s.place(); assert.deepEqual(links(), [c.src, c.src]); assert.ok(!existsSync(path.join(c.root, 'skill'))); assert.match(c.said(), /旧版自己写的技能源文件删掉了/); s.drop()
+  symlinkSync(own, BOTH[0]!); s = c.one(); s.place(); assert.deepEqual(links(), [c.src, c.src]); s.drop(); kept(); return Promise.resolve() // 源文件夹先没了，链接断着
+})
+test('别人的同名技能一律不动：文件夹、链接、断掉的链接；说一次，不每次检查都说；拿走以后就放上', () => {
+  for (const make of [(p: string) => { mkdirSync(p); writeFileSync(path.join(p, 'SKILL.md'), '别人写的') }, (p: string) => { symlinkSync(AG, p) }, (p: string) => { symlinkSync('/没有/这里', p) }]) {
+    fresh(false); const at = BOTH[0]!, c = pcs(), s = c.one(); make(at); const look = (): string => (lstatSync(at).isSymbolicLink() ? readlinkSync(at) : readFileSync(path.join(at, 'SKILL.md'), 'utf8')), was = look(); s.place(); s.place(); assert.equal(look(), was); assert.match(s.troubles()[0]!.msg, /已经有别的 orca-dingtalk，没有盖掉它/); assert.equal(c.said().split('不是插件放的，不动它').length, 2)
+    rmSync(at, { recursive: true }); s.place(); assert.deepEqual([readlinkSync(at), s.troubles()], [c.src, []]); rmSync(at); make(at); s.drop(); assert.equal(look(), was); assert.match(c.said(), /已经被换掉，不动它/)
+  } return Promise.resolve()
+})
+test('不能链接就复制，细节文件也在；换版本跟着换；收走只删自己放的文件，别人放进来的留下', () => {
+  fresh(false); const at = BOTH[0]!, c = pcs(refuse), a = c.one(); a.place(); assert.ok(!lstatSync(at).isSymbolicLink()); assert.deepEqual([readdirSync(at).sort(), readdirSync(path.join(at, 'docs')).sort()], [['.orca-dingtalk-copy.json', 'SKILL.md', 'docs'], ['letters.md', 'query.md']]); assert.match(c.said(), /链接不成，改成复制：.*code=EPERM/); assert.ok(!existsSync(path.join(HOME, '.claude'))); const n = c.said().length; a.place(); assert.equal(c.said().length, n)
+  writeFileSync(path.join(c.src, 'docs/新的.md'), '新'); rmSync(path.join(c.src, 'docs/query.md')); const b = c.one(); b.place(); assert.deepEqual(readdirSync(path.join(at, 'docs')).sort(), ['letters.md', '新的.md']); a.drop(); assert.ok(existsSync(at), '旧的后停，不能拿走新的'); b.drop(); assert.ok(!there(at)); assert.equal(c.record(), null)
+  const d = c.one(); d.place(); writeFileSync(path.join(at, 'docs/别人放的.md'), 'x'); d.drop(); assert.deepEqual([readdirSync(at), readdirSync(path.join(at, 'docs'))], [['docs'], ['别人放的.md']]); assert.match(c.said(), /里面有别人放的文件，文件夹留着/); kept()
+  rmSync(at, { recursive: true }); rmSync(path.join(c.src, 'docs'), { recursive: true }); const e = c.one(); e.place(); writeFileSync(path.join(at, '.orca-dingtalk-copy.json'), JSON.stringify({ id: '别的', files: ['SKILL.md'] })); e.drop(); assert.ok(existsSync(path.join(at, 'SKILL.md'))); return Promise.resolve()
+})
+test('新版先放、旧版后停，旧版不拿走新的；停了以后不再放；两处是同一个文件夹只放一次；记录坏了、源文件没了都有声', () => {
+  fresh(false); mkdirSync(path.join(HOME, '.claude')); symlinkSync(AG, CL); const at = BOTH[0]!, c = pcs(), next = path.join(tmp(), SKILL); cpSync(SRC, next, { recursive: true }); const a = c.one(), b = c.one(next); a.place(); assert.equal(c.said().split('技能放好了').length, 2); b.place(); a.drop(); assert.equal(readlinkSync(at), next); assert.deepEqual(c.record(), { [at]: next }); b.drop(); b.place(); assert.ok(!there(at))
+  writeFileSync(path.join(c.root, 'skill.json'), '{坏'); const d = c.one(); d.place(); assert.equal(readlinkSync(at), c.src); assert.match(c.said(), /技能的记录读不出来/); d.drop(); const e = c.one(path.join(c.root, '没有')); e.place(); e.place(); assert.ok(!there(at)); assert.match(e.troubles()[0]!.msg, /少了 orca-dingtalk 技能的文件/); assert.equal(c.said().split('没有技能的源文件').length, 2); kept(); return Promise.resolve()
+})
+test('Windows 上读回来的位置：带前缀、末尾有斜杠、大小写不一样，都认得', () => {
+  const p = 'C:\\Orca\\plugins\\abc\\skills\\orca-dingtalk'; for (const x of [`\\\\?\\${p}\\`, p.toLowerCase(), p + '\\', p.replaceAll('\\', '/')]) assert.ok(same(x, p, true), x); assert.ok(!same(p.replace('abc', 'abd'), p, true)); assert.ok(same('/a/b/', '/a/b', false)); assert.ok(!same('/a/B', '/a/b', false)); return Promise.resolve()
+})
+test('技能的内容：短，每个文件都有记号，写到的细节文件都在，不提哪台电脑', () => {
+  const all = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.md')); assert.deepEqual(all.sort(), ['SKILL.md', 'docs/letters.md', 'docs/query.md'].map((f) => path.normalize(f))); for (const f of all) assert.ok(readFileSync(path.join(SRC, f), 'utf8').includes(MARK), f)
+  const t = readFileSync(path.join(SRC, 'SKILL.md'), 'utf8'); assert.ok(t.length < 2600, String(t.length)); for (const m of t.matchAll(/\]\((.+?)\)/g)) assert.ok(existsSync(path.join(SRC, m[1]!)), m[1]); assert.match(t, new RegExp(`^---\nname: ${SKILL}\ndescription: [^\n:]+\n---\n`)); return Promise.resolve()
+})

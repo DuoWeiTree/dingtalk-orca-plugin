@@ -25,7 +25,7 @@ import { qrPath } from './qr'
 import { beginRun } from './runs'
 import { canKeep, clearHooks, clearPending, clearSecret, keepHooks, keepPending, keepSecret, readHooks, readPending, readSecret, type Pending } from './secret'
 import { createQuery } from './query'
-import { createSkill } from './skill'
+import { createSkill, SKILL } from './skill'
 import { createWeb } from './web'
 
 const robotName = (b: Binding): string => b.robot ? b.robot.name || `机器人 ${head(b.robot.clientId)}` : '（没有凭据）'
@@ -59,7 +59,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   let state: State = { checking: true, checkedAt: 0, overall: { text: '钉钉：正在检查', tone: 'neutral', tip: '钉钉：正在检查' }, problems: [], canKeep: false, rows: [], scan: null, view: { at: 'list' }, login: { checked: false, who: null, step: null }, issues: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], options: { ...DEFAULTS }, root: '' }
   const crashed = (e: unknown): void => { log.say(`插件自己出错，要退出了：${explain(e)} ${(e as Error)?.stack ?? ''}`); run?.crashed(e) }
   process.on('uncaughtExceptionMonitor', crashed) // 只记下来，照样退出，由 Orca 拉起
-  stop = async () => { alive = false; login.stop(); clearInterval(guard); clearTimeout(soon); watcher.stop(); process.off('uncaughtExceptionMonitor', crashed); parting?.(); scanning?.abort(); await Promise.all([web.stop(), query.stop(), events.stop(), ...[...links.values()].map((x) => x.link.stop(1500))]); run?.stopped() }
+  stop = async () => { alive = false; skill.drop(); /* 最先做，是同步的：Orca 最多等两秒，后面的慢了、出错了都不能耽误它 */ login.stop(); clearInterval(guard); clearTimeout(soon); watcher.stop(); process.off('uncaughtExceptionMonitor', crashed); parting?.(); scanning?.abort(); await Promise.all([web.stop(), query.stop(), events.stop(), ...[...links.values()].map((x) => x.link.stop(1500))]); run?.stopped() }
   const view = (f: Fact): Connection => {
     const { b } = f, link = links.get(b.id)?.link, h: Health = health(b, f.hasSecret, f.verdict, f.bot, link?.status().live ?? null)
     return { id: b.id, robotName: robotName(b), named: !!b.robot?.name, robotId: link?.status().robotCode || b.robot?.clientId || '', health: h, ownerName: b.owner?.name ?? '', confirmed: isConfirmed(b), who: b.access.who, files: b.access.files, list: b.access.list.map(person), outside: b.access.outside, reply: b.access.reply, live: link ? traffic(link) : null }
@@ -78,9 +78,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   const settings = (): Options => { try { return load().options } catch (e) { log.say(`登录时读设置失败，先用上次的：${explain(e)}`); return state.options } }
   const login = createLogin({ options: settings, log, changed: (l) => { show({ login: l }); refresh() }, who: (w) => events.account(w), before: () => events.hold(), browse: (url) => openUrl(url, '登录网页', log) })
   const events = createEvents({ options: () => state.options, bot: (id) => (bots.ok ? bots.bots.find((x) => !x.server && x.id === id) ?? null : undefined), robots: () => [...facts.values()].flatMap((f) => (f.b.robot?.name ? [f.b.robot.name] : [])), onPaused: () => { void lookAgain('交提醒时发现 bot 暂停了，') }, limits: () => (state.checkedAt && !state.problems.some((p) => p.id === 'home') ? state.options : null), cli: () => findDws(settings().dwsCli), log, changed: refresh, moved: () => place(), look: () => { void login.look() } })
-  const query = createQuery({ log, local: (t) => events.local(t) }), skill = createSkill({ log })
-  /** 查询口和小技能：监听着才有，停了就收走。 */
-  const place = (): void => { void events.settled().then(async (on) => { if (!alive || !home) return; if (on) await query.start(home.ask); else await query.stop(false); if (alive && skill.put(on)) refresh() }) }
+  const query = createQuery({ log, local: (t) => events.local(t) }), skill = createSkill({ log, src: path.join(HERE, 'skills', SKILL) })
+  /** 查询口：监听着才有，停了就关。 */
+  const place = (): void => { void events.settled().then(async (on) => { if (!alive || !home) return; if (on) await query.start(home.ask); else await query.stop(false) }) }
   /** 刚启动时没登录，就停在登录那一屏。回了列表就不再自动跳。 */
   async function greet(): Promise<void> { if (greeted) return; greeted = true; if (await login.look() && alive && !login.now().who && state.view.at === 'list') { show({ view: { at: 'login' } }); begin() } }
   const begin = (): void => { const l = login.now(); if (state.view.at === 'login' && l.checked && !l.step && Date.now() - panelAt < 8000) login.start() }
@@ -136,7 +136,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       home = homePaths(); const notes = prepareHome(home); issues.open(home.issues)
       if (!logging) { log.open(home.logs, readConfig(home.config).config.options.logDays); logging = true; log.say(`统一目录：${home.root}`); run = beginRun(home.run, HERE, (s) => log.say(s)); log.say(`这次为什么启动：${run.why}`) }
       for (const n of notes) log.say(n)
-      skill.write(home.skill, home.ask); place()
+      skill.place(home.placed, home.skill); place()
       if (log.problem()) homeProblem = `日志写不进去：${log.problem()}`
     } catch (e) { homeProblem = (e as Error).message; log.say(`统一目录用不了：${explain(e)}`) }
     const { config, problems: configProblems, broken } = home ? readConfig(home.config) : { config: emptyConfig(), problems: [], broken: false }
@@ -382,7 +382,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const { config, broken } = readConfig(home.config), dirs = existsSync(home.data) ? readdirSync(home.data) : [], ids = new Set([...config.bindings.map((b) => b.id), ...links.keys(), ...facts.keys(), ...dirs]), left: string[] = []
       const tryIt = async (what: string, job: () => unknown): Promise<void> => { try { await job() } catch (e) { log.say(`${what}没删成：${explain(e)}`); left.push(what) } }
       for (const id of ids) { await tryIt('一个连接的记录', () => forget(id, config.options.orcaCli)); await tryIt('一个密钥', () => clearSecret(orca, id)) }
-      await tryIt('个人事件', () => events.wipe(input.personal === true)); await tryIt('给 bot 的小技能', () => skill.clear()); await tryIt('等扫码的记录', () => clearPending(orca)); await tryIt('设置文件', () => { for (const f of [home!.config, home!.run, home!.issues]) rmSync(f, { force: true }) }); await tryIt('消息记录', () => rmSync(home!.data, { recursive: true, force: true }))
+      await tryIt('个人事件', () => events.wipe(input.personal === true)); await tryIt('等扫码的记录', () => clearPending(orca)); await tryIt('设置文件', () => { for (const f of [home!.config, home!.run, home!.issues]) rmSync(f, { force: true }) }); await tryIt('消息记录', () => rmSync(home!.data, { recursive: true, force: true }))
       await tryIt('日志', () => { for (const f of readdirSync(home!.logs)) if (/^\d{4}-\d\d-\d\d\.log$/.test(f)) rmSync(path.join(home!.logs, f)) }); issues.reset(); show({ scan: null, view: { at: 'list' } })
       if (left.length) return no(`有几样没删成：${[...new Set(left)].join('、')}。请看日志，再试一次`)
       return { ok: true, message: `都删了，和刚装上时一样${broken ? '。设置文件原来是坏的，可能有密钥没认出来，留在系统密码库里' : ''}` }

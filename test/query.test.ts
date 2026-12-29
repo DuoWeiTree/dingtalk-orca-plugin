@@ -5,7 +5,6 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, s
 import http from 'node:http'
 import path from 'node:path'
 import { answer, read } from '../src/query'
-import { createSkill, SKILL, skillText } from '../src/skill'
 import { beijing } from '../src/store/inbox'
 import { box, until } from './box'
 import { fakeDws } from './dws'
@@ -55,16 +54,4 @@ test('只有本人能读那个文件；网页、口令不对、想改的都挡�
 test('Windows 的 curl 按系统编码送来的中文也认得', () => { assert.equal(read('kind=chats&person=%D6%D0%CE%C4').person, '中文'); assert.equal(read('kind=chats&person=%E4%B8%AD%E6%96%87+a').person, '中文 a'); return Promise.resolve() })
 test('断开期间的补回来以后，也算新的', async () => {
   const b = await pc(), ask = asks(b.root); await b.open('dm', 'group'); b.dws.feed(say('o2o_all', '断开以前', { conversation_id: 'c-1' })); await b.rows('messages', 1); const { mark } = await ask({ kind: 'chats' }); b.dws.set({ history: [old('h1', '断开的时候说的', { createTime: beijing(Date.now() - 120000).replace('T', ' ') })] }); await b.stop(); await b.start(); await b.rows('messages', 2); await b.is('dm', 'on'); const r = await ask({ kind: 'chats', since: mark }); assert.deepEqual([texts(r), r.items[0]!.chat], [['断开的时候说的'], '群「项目群」'])
-})
-
-const HOME = process.env.HOME!, AG = path.join(HOME, '.agents/skills'), CL = path.join(HOME, '.claude/skills'), fresh = (claude = true): void => { for (const d of ['.agents', '.claude']) rmSync(path.join(HOME, d), { recursive: true, force: true }); if (claude) mkdirSync(CL, { recursive: true }) }
-test('小技能：开着个人事件才放；全关了、全部删除就收走；别的技能不动', async () => {
-  fresh(); mkdirSync(path.join(AG, 'dingtalk-chat'), { recursive: true }); writeFileSync(path.join(AG, 'dingtalk-chat/SKILL.md'), '改过的'); const at = path.join(AG, SKILL), b = await pc(); assert.ok(!existsSync(at), '一开始'); await b.open('todo'); await until('放好了', () => existsSync(at)); for (const d of [AG, CL]) assert.equal(readlinkSync(path.join(d, SKILL)), path.join(b.root, 'skill', SKILL)); assert.ok(readFileSync(path.join(at, 'SKILL.md'), 'utf8').includes(path.join(b.root, 'ask.conf'))); await b.stop(); assert.ok(existsSync(at), '停了还在'); await b.start(); await b.is('todo', 'on')
-  await b.set('todo', false); await until('收走了', () => !existsSync(at)); await b.open('todo'); await until('又放好了', () => existsSync(at)); await b.ask('wipe.all', { agreed: true }); assert.deepEqual([AG, CL].map((d) => existsSync(path.join(d, SKILL))), [false, false]); assert.equal(readFileSync(path.join(AG, 'dingtalk-chat/SKILL.md'), 'utf8'), '改过的')
-})
-test('小技能：不能链接就复制，换版本跟着换；别人的同名技能不动；没有 .claude 不替它建；两处是同一个文件夹只放一次', () => {
-  fresh(false); const said: string[] = [], log = { say: (s: string) => said.push(s) } as never, dir = path.join(tmp(), 'skill'), at = path.join(AG, SKILL), f = path.join(at, 'SKILL.md'), copy = createSkill({ log, link: () => { throw Object.assign(new Error('不许'), { code: 'EPERM' }) } })
-  copy.write(dir, '/x/一'); copy.put(true); assert.ok(!lstatSync(at).isSymbolicLink()); assert.match(said.join('\n'), /是复制的.*code=EPERM/); assert.ok(!existsSync(path.join(HOME, '.claude'))); copy.write(dir, '/x/二'); copy.put(true); assert.ok(readFileSync(f, 'utf8').includes('/x/二')); rmSync(dir, { recursive: true }); createSkill({ log }).put(true); copy.put(false); assert.ok(!existsSync(at)); const own = createSkill({ log }); own.write(dir, '/x/三'); own.put(true); assert.ok(lstatSync(at).isSymbolicLink()); rmSync(dir, { recursive: true }); own.write(dir, '/x/四'); assert.equal(own.put(true), false); assert.ok(readFileSync(f, 'utf8').includes('/x/四')); own.put(false); assert.ok(!existsSync(at)) // 源文件夹被删过，也认得是自己的
-  mkdirSync(at); writeFileSync(f, '别人写的'); assert.equal(copy.put(true), true); assert.match(copy.troubles()[0]!.msg, /已经有别的 orca-dingtalk，没有盖掉它/); assert.equal(copy.put(false), true); copy.clear(); assert.deepEqual(copy.troubles(), []); assert.equal(readFileSync(f, 'utf8'), '别人写的'); assert.match(said.join('\n'), /已经有别的同名技能，不是插件放的，不动它/)
-  const t = skillText('C:\\x y\\ask.conf', true); assert.match(t, /curl\.exe -K "C:\\x y\\ask\.conf"/); assert.ok(!/bash|\\\n/.test(t)); assert.ok(t.length < 1800, String(t.length)); return Promise.resolve()
 })

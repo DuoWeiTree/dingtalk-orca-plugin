@@ -56,7 +56,8 @@ orca plugin update duoweitree.dingtalk
 | 设置、消息记录、附件、日志 | home 下的 `.dingtalk-orca` | 不删 |
 | 机器人的密钥 | Orca 的机密存储，由系统密码库加密 | 删掉 |
 | 收到的本人消息、邮件、日历等，和它们的附件 | home 下的 `.dws/orca-dingtalk` | 不删 |
-| 钉钉登录和它的命令行工具 dws | home 下的 `.dws` 和 `.local/bin` | 不删 |
+| 告诉 AI 怎么用这个插件的技能 `orca-dingtalk` | home 下的 `.agents/skills` 和 `.claude/skills` | 收走，停用时也一样 |
+| 钉钉登录、它的命令行工具 dws、dws 自带的 `dingtalk-` 开头的技能 | home 下的 `.dws`、`.local/bin` 和上面两个技能文件夹 | 不删 |
 | 钉钉里的机器人 | 钉钉 | 不删 |
 
 电脑上没有 dws 时，插件才会从 npm 的国内镜像下载一份，核对校验值后使用。
