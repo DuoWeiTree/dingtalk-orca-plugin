@@ -1,0 +1,89 @@
+// dws：钉钉官方的命令行程序，登录和 bot 用钉钉都靠它。电脑上已经有的就用那一份，不动它；没有才下载一份，放在官方的默认位置。
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { gunzip } from 'node:zlib'
+import type { Options } from './fields'
+import { explain, type Log } from './log'
+const WIN = process.platform === 'win32', NAMES = WIN ? ['dws.exe', 'dws.cmd'] : ['dws'], unzip = promisify(gunzip)
+const home = (): string => process.env.HOME || homedir()
+/** 官方安装脚本的默认位置。Orca 启动 bot 时会到这里找程序。 */
+export const defaultPlace = (): string => path.join(home(), '.local', 'bin', NAMES[0]!)
+const usable = (f: string): boolean => { try { accessSync(f, constants.X_OK); return statSync(f).isFile() } catch { return false } } // 找不到是正常情况，由调用的人统一说
+/** 设置里写了的 → 能直接运行的 → 默认位置 → 常见的 npm 位置（Orca 不一定把它们传给插件）。 */
+export function findDws(custom: string): string | null {
+  if (custom) return usable(custom) ? custom : null
+  const nvm = path.join(home(), '.nvm', 'versions', 'node'); let versions: string[] = []
+  try { versions = existsSync(nvm) ? readdirSync(nvm).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })) : [] } catch { /* 读不了就当没有，还有别的地方可找 */ }
+  const dirs = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), path.dirname(defaultPlace()), ...versions.map((v) => path.join(nvm, v, 'bin')), ...['.npm-global/bin', '.volta/bin', '.local/share/pnpm', 'Library/pnpm'].map((d) => path.join(home(), d)), ...(WIN ? [path.join(home(), 'AppData', 'Roaming', 'npm')] : ['/usr/local/bin', '/opt/homebrew/bin'])]
+  return dirs.flatMap((d) => NAMES.map((n) => path.join(d, n))).find(usable) ?? null
+}
+export type Ran = { code: number | null; signal: string | null; out: string; err: string; bad?: Error; ms: number }
+/** 运行一条 dws 命令。连钉钉必须直连；用中文，因为有几种情况只能从它说的话里分辨。 */
+export function runDws(cli: string, args: string[], timeoutMs: number, onErr?: (all: string) => void): { child: ChildProcess; done: Promise<Ran> } {
+  const { ELECTRON_RUN_AS_NODE: _no, ...rest } = process.env, env = { ...rest, PATH: [path.dirname(cli), rest.PATH].filter(Boolean).join(path.delimiter), DWS_PROXY: 'direct', DWS_LANG: 'zh', DWS_NO_UPDATE_CHECK: '1', NO_COLOR: '1' } // npm 装的那份要用同一个文件夹里的 node
+  const t0 = Date.now(), child = spawn(cli, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: /\.cmd$/i.test(cli) })
+  const done = new Promise<Ran>((ok) => {
+    let out = '', err = '', bad: Error | undefined; const end = (code: number | null, signal: string | null): void => ok({ code, signal, out, err, bad, ms: Date.now() - t0 })
+    child.stdout!.setEncoding('utf8').on('data', (d: string) => { out += d }); child.stderr!.setEncoding('utf8').on('data', (d: string) => { err += d; onErr?.(err) })
+    child.on('error', (e) => { bad = e; if (child.pid === undefined) end(null, null) }).on('close', end)
+  })
+  return { child, done }
+}
+/** 命令怎么结束的，写进日志。不抄它的正常输出，里面可能有口令。 */
+export const how = (cli: string, args: string[], r: Ran): string => `${cli} ${args.slice(0, 2).join(' ')}，${r.ms}ms，${r.bad ? explain(r.bad) : `退出码 ${r.code}`}${r.signal ? `，信号 ${r.signal}` : ''}`
+/** 它报错时说的那句话：最后那一段 JSON 里的 message。 */
+export function reason(r: Ran): string {
+  const at = r.err.lastIndexOf('\n{') + 1
+  try { const m = (JSON.parse(r.err.slice(at)) as { error?: { message?: string } }).error?.message; if (m) return m } catch { /* 不是 JSON，下面取最后一行 */ }
+  return r.bad?.message ?? (r.err.trim().split('\n').at(-1)?.slice(0, 200) || (r.signal ? '等太久了，没有回应' : `退出码 ${r.code}`))
+}
+/** 连不上网，和「网站回了错误」要分开：处理办法不一样。 */
+export class Offline extends Error {}
+/** 从 tar 里取一个文件。只认普通文件，名字对得上才要。 */
+function untar(b: Buffer, want: (name: string) => boolean): Buffer | null {
+  for (let at = 0; at + 512 <= b.length;) {
+    const text = (from: number, n: number): string => b.toString('utf8', at + from, at + from + n).split('\0')[0]!.trim(), name = text(0, 100), size = parseInt(text(124, 12), 8); if (!name || !Number.isFinite(size)) return null
+    if (['', '0'].includes(text(156, 1)) && want(name)) return b.subarray(at + 512, at + 512 + size)
+    at += 512 + Math.ceil(size / 512) * 512
+  }
+  return null
+}
+async function get(url: string, timeoutMs: number, what: string, log: Log, stop: AbortSignal): Promise<Buffer> {
+  for (let n = 1; ; n++) {
+    const t0 = Date.now(), at = new URL(url)
+    try {
+      const r = await fetch(url, { signal: AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]) }), body = Buffer.from(await r.arrayBuffer())
+      log.say(`${what}${r.ok ? '成功' : '失败'}：${at.host}${at.pathname}，HTTP ${r.status}，${body.length} 字节，${Date.now() - t0}ms${n > 1 ? `，第 ${n} 次才成` : ''}`); if (!r.ok) throw new Error(`${at.host} 回应 HTTP ${r.status}`, { cause: 'http' }); return body
+    } catch (e) {
+      if ((e as Error).cause === 'http' || stop.aborted) throw e
+      log.say(`${what}第 ${n} 次失败：${at.host}${at.pathname}，${Date.now() - t0}ms，${explain(e)}`); if (n >= 2) throw new Offline(`${what}失败`, { cause: e })
+    }
+  }
+}
+/** 从国内镜像下载，核对校验值，放到默认位置。那里已经有东西就不动，免得盖掉别人的。 */
+export async function installDws(options: Options, log: Log, stop: AbortSignal): Promise<string> {
+  const place = defaultPlace(), t0 = Date.now(); if (existsSync(place)) throw new Error(`${place} 已经有一份，但运行不了`)
+  const meta = JSON.parse((await get(`${options.npmBase.replace(/\/$/, '')}/dingtalk-workspace-cli-${process.platform}-${process.arch}/latest`, 15000, '查登录工具的版本', log, stop)).toString()) as { version?: string; dist?: { tarball?: string; integrity?: string } }
+  const { tarball = '', integrity = '' } = meta.dist ?? {}; if (!/^https:\/\//.test(tarball) && !tarball.startsWith(options.npmBase)) throw new Error('下载地址不对')
+  const pack = await get(tarball, 180000, '下载登录工具', log, stop), [algo, want] = [integrity.slice(0, integrity.indexOf('-')), integrity.slice(integrity.indexOf('-') + 1)]
+  if (algo !== 'sha512' || createHash(algo).update(pack).digest('base64') !== want) throw new Error('下载的登录工具校验不对，没有使用')
+  const inner = untar(await unzip(pack), (n) => /^package\/assets\/[^/]+\.tar\.gz$/.test(n)), bin = inner && untar(await unzip(inner), (n) => path.posix.normalize(n) === NAMES[0]); if (!bin) throw new Error('下载的包里没有登录工具')
+  if (stop.aborted) throw new Error('取消了')
+  const tmp = `${place}.${process.pid}.tmp`; mkdirSync(path.dirname(place), { recursive: true })
+  try { writeFileSync(tmp, bin, { mode: 0o755 }); renameSync(tmp, place) } catch (e) { rmSync(tmp, { force: true }); throw e }
+  const args = ['version', '-f', 'json'], r = await runDws(place, args, 20000).done
+  if (r.code !== 0) { rmSync(place, { force: true }); log.say(`登录工具装好了但运行不了，已删掉：${how(place, args, r)}，它说：${reason(r)}`); throw new Error('登录工具运行不了') }
+  log.say(`登录工具装好了：${place}，版本 ${meta.version}，一共 ${Date.now() - t0}ms`); return place
+}
+/** bot 用钉钉要的技能。一个钉钉技能都没有时才装，免得盖掉别人改过的。装不成不影响登录。 */
+export async function installSkills(cli: string, log: Log): Promise<void> {
+  try {
+    const have = [path.join(home(), '.agents', 'skills'), path.join(home(), '.claude', 'skills')].flatMap((d) => (existsSync(d) ? readdirSync(d) : [])).filter((n) => n.startsWith('dingtalk-')).length
+    if (have) { log.say(`钉钉技能本来就有（${have} 个），不再装`); return }
+    const args = ['skill', 'setup', '--yes'], r = await runDws(cli, args, 60000).done; log.say(`装钉钉技能${r.code === 0 ? '成功' : '失败'}：${how(cli, args, r)}${r.code === 0 ? '' : `，它说：${reason(r)}`}`)
+  } catch (e) { log.say(`装钉钉技能失败：${explain(e)}`) }
+}

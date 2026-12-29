@@ -1,0 +1,117 @@
+// 本机网页长什么样：给它现在的情况，返回网页代码。不碰页面，也不联网。
+import { ago, EVENTS, forColleague, html, ICONS, lasted, when } from './common.js'
+/** @import { BotRow, Connection, FieldView, State } from '../protocol' */
+/** 只在这个标签页里有用的：在哪一页、选了哪个连接、想放宽到哪、勾了没有……
+ * @typedef {{ tab: string; bot: string; want: string; agreed: boolean; manual: boolean; eye: boolean; leaving: boolean; filter: string; dirty: boolean }} Ui */
+/** @typedef {BotRow & { connection: Connection }} Linked */
+export const TABS = ['connections', 'events', 'preferences', 'issues', 'account']
+const NONE = '还没有'
+/** @param {State} s @returns {Linked[]} */
+const linkedOf = (s) => /** @type {Linked[]} */ (s.rows.filter((r) => r.connection))
+/** 现在选着的那个连接。可以用连接的编号，也可以用 bot 的编号来选。 @param {State} s @param {Ui} ui */
+export const chosen = (s, ui) => { const all = linkedOf(s); return all.find((r) => r.connection.id === ui.bot || r.botId === ui.bot) ?? all[0] }
+/** @param {State} s @param {FieldView[]} fields @param {Ui} ui */
+export function page(s, fields, ui, now = Date.now()) {
+  const open = s.issues.filter((i) => !i.endAt).length, linked = linkedOf(s).length
+  const nav = (/** @type {string} */ id, /** @type {string} */ label, /** @type {unknown} */ icon, /** @type {unknown} */ badge = '', kind = '') => html`<button class="nav-item ${ui.tab === id && 'active'}" data-act="tab" data-id="${id}">${icon}<span>${label}</span>${badge ? html`<span class="nav-badge tabular ${kind}">${badge}</span>` : ''}</button>`
+  return html`
+    <aside class="rail" aria-label="设置导航">
+      <div class="brand-lockup"><div class="brand-mark">${ICONS.brand}</div><div class="brand-text"><span class="brand-name">钉钉设置</span><span class="brand-sub"><span class="dot dot-ok"></span>本机运行中</span></div></div>
+      <nav class="nav-list">${nav('connections', '机器人连接', ICONS.bot, linked)}${nav('events', '个人事件', ICONS.bell, NONE)}${nav('preferences', '其他设置', ICONS.webSliders)}${nav('issues', '最近问题', ICONS.webAlert, open, 'warn')}${nav('account', '账号与数据', ICONS.user)}</nav>
+      <div class="rail-footer"><div class="rail-user">${face(s)}<div class="rail-user-info"><span class="rail-user-name">${s.login.who?.name ?? '钉钉登录'}</span><span class="rail-user-org">${s.login.who ? s.login.who.org : s.login.checked ? NONE : ''}</span></div></div></div>
+    </aside>
+    <main class="workspace"><div data-key="${ui.tab}">${ui.tab === 'events' ? events() : ui.tab === 'preferences' ? preferences(s, fields, ui) : ui.tab === 'issues' ? problems(s, ui, now) : ui.tab === 'account' ? account(s, ui) : connections(s, ui, now)}</div></main>`
+}
+/** @param {string} title @param {string} sub @param {unknown} right */
+const head = (title, sub, right = '') => html`<header class="page-head"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}</p></div>${right}</header>`
+/** @param {string} act @param {string} now @param {[string, string][]} all @param {string} label */
+const seg = (act, now, all, label) => html`<div class="seg" role="radiogroup" aria-label="${label}">${all.map(([v, text]) => html`<button class="seg-btn ${now === v && 'active'}" role="radio" aria-checked="${now === v}" data-act="${act}" data-v="${v}">${text}</button>`)}</div>`
+/** @param {string} tip */
+const help = (tip) => html`<button class="help-chip" type="button" data-tip="${tip}">?</button>`
+/** @param {string} tone */
+const dot = (tone) => (tone === 'success' ? 'dot-ok' : tone === 'danger' ? 'dot-danger' : 'dot-warn')
+/** @param {State} s @param {Ui} ui @param {number} now */
+function connections(s, ui, now) {
+  const all = linkedOf(s), r = chosen(s, ui)
+  return html`${head('机器人连接', '查看运行状态，管理谁可以找它聊天或让它发文件')}
+    ${r ? html`<div class="bot-tabs">${all.map((x) => html`<button class="bot-tab ${x === r && 'active'}" data-key="${x.connection.id}" data-act="bot" data-id="${x.connection.id}"><div class="bot-tab-top"><span class="bot-tab-name"><span class="dot ${dot(x.connection.health.tone)}"></span>${x.botName}</span><span class="status-pill ${x.connection.health.tone === 'success' ? 'ok' : x.connection.health.tone}">${x.connection.health.word}</span></div><span class="bot-tab-robot">钉钉：${x.connection.robotName}</span></button>`)}</div>
+      ${detail(r, ui, now)}` : html`<section class="panel-surface"><div class="empty-inline big">${s.checkedAt ? '还没有连上的机器人' : '正在读取…'}</div></section>`}
+    ${manual(s, ui)}`
+}
+/** @param {Linked} r @param {Ui} ui @param {number} now */
+function detail(r, ui, now) {
+  const c = r.connection, t = c.live, on = c.health.tone === 'success', want = ui.want || c.who, label = want === 'everyone' ? '所有人' : '主人和名单里的人'
+  // 想放宽，或者设置文件里改过但没确认过
+  const confirm = want !== 'owner' && (want !== c.who || !c.confirmed), roster = !confirm && (c.who === 'list' || (c.who === 'everyone' && c.files === 'list'))
+  return html`<section class="panel-surface" data-key="c-${c.id}">
+    <div class="telemetry-strip">
+      <div class="tele-cell"><span class="tele-label">持续连通</span><span class="tele-val tabular"><span class="dot ${dot(c.health.tone)}"></span>${t?.downSince ? `已断开 ${lasted((now - t.downSince) / 1000)}` : t && on ? lasted((now - t.since) / 1000) : c.health.word}</span></div>
+      <div class="tele-cell"><span class="tele-label">上次收到消息</span><span class="tele-val tabular">${t?.lastAt ? ago(t.lastAt, now) : '—'}</span></div>
+      <div class="tele-cell"><span class="tele-label">近 24 小时断开</span><span class="tele-val tabular">${t ? `${t.downTimes} 次${t.downTimes ? ` · 共 ${lasted(t.downSeconds)}` : ''}` : '—'}</span></div>
+      <div class="tele-cell"><span class="tele-label">分享给同事</span><span class="tele-val">${c.named && html`<button class="id-inline accent" data-act="copy" data-text="${forColleague(c.robotName)}" data-tip="复制一段话给同事，说明怎么找到机器人和拉进群">${ICONS.share}<span>复制给同事</span></button>`}${c.robotId && html`<button class="id-inline mono" data-act="copy" data-text="${c.robotId}" data-tip="复制机器人 ID：${c.robotId}">${ICONS.copy}<span>${c.robotId}</span></button>`}</span></div>
+    </div>
+    ${!c.ownerName && html`<div class="section-block" data-key="owner"><div class="scope-confirm-card"><div class="scope-confirm-top"><div class="scope-confirm-icon">${ICONS.webAlert}</div><div><div class="scope-confirm-title">还不知道谁是主人</div>
+      <div class="scope-confirm-text">${t?.code ? `请用您自己的钉钉，私聊这个机器人，把下面这句发给它。${when(t.code.until, now)} 以前有效，只能用一次。` : '用您自己的钉钉，把一句口令私聊发给这个机器人，它就认得您了。'}</div></div></div>
+      <div class="scope-confirm-bar">${t?.code ? html`<span class="owner-code">${t.code.code}</span>` : html`<span></span>`}<div class="row">${t?.code && html`<button class="btn btn-secondary btn-sm" data-act="copy" data-text="${t.code.code}">${ICONS.copy}<span>复制</span></button>`}<button class="btn ${t?.code ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="code" data-c="${c.id}">${t?.code ? '换一句' : '给我口令'}</button></div></div></div></div>`}
+    <div class="section-block" data-key="who"><div class="block-head ${!confirm && !roster && 'flush'}"><div class="block-title"><span>谁可以找它</span>${help('找这个机器人说话的人，都会使用这个 bot 的权限')}</div>${seg('who', want, [['owner', '只有主人'], ['list', '主人和名单里的人'], ['everyone', '所有人']], '谁可以找它')}</div>
+      ${confirm && html`<div class="scope-confirm-card" role="alert" data-key="confirm-${want}"><div class="scope-confirm-top"><div class="scope-confirm-icon">${ICONS.webAlert}</div><div><div class="scope-confirm-title">放宽为「${label}」前请确认</div><div class="scope-confirm-text">「${r.botName}」能用这台电脑上的钉钉登录，同事有可能通过它看到您本人的消息。</div></div></div>
+        <div class="scope-confirm-bar"><label class="check-label"><input type="checkbox" data-in="agreed"><span>我了解这个风险，确定放宽</span></label><div class="row">${want !== c.who && html`<button class="btn btn-ghost btn-sm" data-act="who" data-v="${c.who}">取消</button>`}<button class="btn btn-primary btn-sm" data-act="widen" data-c="${c.id}" data-v="${want}" ${!ui.agreed && 'disabled'}>确认生效</button></div></div></div>`}
+      ${roster && people(c, now)}</div>
+    ${want !== 'everyone' && html`<div class="section-block" data-key="outside"><div class="block-head ${c.outside === 'reply' ? 'close' : 'flush'}"><div class="block-title"><span>名单外的人来找时</span>${help('不在允许范围内的人发来消息时如何处理，对方的话不会交给 bot')}</div>${seg('outside', c.outside, [['reply', '回一句话'], ['silent', '不回']], '名单外的人来找时')}</div>
+      ${c.outside === 'reply' && html`<div class="reply-editor"><input class="text-input" data-in="reply" type="text" maxlength="500" value="${c.reply}" aria-label="自动回复内容"><button class="btn btn-secondary btn-sm" data-act="reply" data-c="${c.id}">保存</button></div>`}</div>`}
+    <div class="section-block" data-key="files"><div class="block-head flush"><div class="block-title"><span>谁可以让它发文件</span>${help('只能发这个 bot 自己文件夹里的文件')}</div>${seg('files', c.files, [['owner', '只有主人'], ['list', '主人和名单里的人']], '谁可以让它发文件')}</div></div></section>`
+}
+/** 名单。人只能从来找过它的人里加，因为只有钉钉给的编号才算数。 @param {Connection} c @param {number} now */
+function people(c, now) {
+  const fresh = (c.live?.strangers ?? []).filter((p) => !c.list.some((x) => x.key === p.key)), face = (/** @type {string} */ n) => html`<span class="mini-avatar">${[...n].at(-1)}</span><span class="person-name">${n}</span>`
+  return html`<div class="roster-grid" data-key="people">
+    <div class="roster-col"><div class="roster-col-head"><span>已在名单里</span><span class="tabular">${c.list.length} 人</span></div><div class="person-list">${c.list.length ? c.list.map((p) => html`<div class="person-row" data-key="${p.key}"><div class="person-info">${face(p.name)}</div><button class="btn btn-ghost btn-sm quiet" data-act="person-out" data-c="${c.id}" data-id="${p.key}">${ICONS.webClose}<span>移除</span></button></div>`) : html`<div class="empty-inline">名单还是空的，从右侧点一下加入</div>`}</div></div>
+    <div class="roster-col"><div class="roster-col-head"><span class="head-line">最近来找过它的人${help('为了确认身份准确，不支持手填。请对方先在钉钉里给机器人发一句话，名字就会出现在这里')}</span><span class="tabular">${fresh.length} 人</span></div><div class="person-list">${fresh.length ? fresh.map((p) => html`<div class="person-row" data-key="${p.key}"><div class="person-info">${face(p.name)}<span class="person-meta tabular">${ago(p.at, now)}</span></div><button class="btn btn-secondary btn-sm" data-act="person-in" data-c="${c.id}" data-id="${p.key}">${ICONS.plus}<span>加入</span></button></div>`) : html`<div class="empty-inline">最近没有其他人找过它</div>`}</div></div></div>`
+}
+/** @param {State} s @param {Ui} ui */
+function manual(s, ui) {
+  const free = s.rows.filter((r) => !r.gone && (!r.connection || r.connection.health.act === 'reconnect'))
+  return html`<div class="manual-disclosure" data-key="manual"><button type="button" class="manual-trigger" data-act="manual" aria-expanded="${ui.manual}"><span>已有机器人 ID 和密钥？手动连接</span><span class="flip ${ui.manual && 'up'}">${ICONS.chevron}</span></button>
+    ${ui.manual && html`<div class="manual-panel"><div class="manual-grid">
+      <div class="field-group"><label class="field-label" for="m-bot">本机 bot</label><select class="select-input" id="m-bot">${free.map((r) => html`<option value="${r.botId}">${r.botName}</option>`)}</select></div>
+      <div class="field-group"><label class="field-label" for="m-id">机器人 ID</label><input class="text-input" id="m-id" type="text" placeholder="粘贴机器人 ID" autocomplete="off" spellcheck="false"></div>
+      <div class="field-group"><label class="field-label" for="m-key">密钥</label><div class="secret-wrap"><input class="text-input" id="m-key" type="${ui.eye ? 'text' : 'password'}" placeholder="粘贴机器人密钥" autocomplete="new-password" spellcheck="false"><button type="button" class="secret-eye" data-act="eye" aria-label="显示或隐藏密钥">${ICONS.eye}</button></div></div></div>
+      <div class="manual-foot"><span class="hint">一般情况请在侧边栏直接扫码连接，无需填写</span><div class="row">${s.spare.map((x) => html`<button type="button" class="btn btn-secondary btn-sm" data-act="spare" data-id="${x.id}">用以前存好的「${x.robotName}」</button>`)}<button type="button" class="btn btn-ghost btn-sm" data-act="manual">收起</button><button type="button" class="btn btn-primary btn-sm" data-act="join" ${!free.length && 'disabled'}>连接</button></div></div></div>`}</div>`
+}
+function events() {
+  return html`${head('个人事件', '打开后只接收并保存，不会自动回复，也不会叫醒 bot', html`<span class="status-pill muted">${NONE}</span>`)}
+    <section class="panel-surface event-list">${EVENTS.map(([icon, name, desc]) => html`<div class="event-row"><div class="event-info"><div class="event-icon">${ICONS[icon]}</div><div><div class="event-name">${name}</div><div class="event-desc">${desc}</div></div></div>
+      <div class="event-status-col"><span class="status-pill muted"><span class="dot dot-muted"></span>${NONE}</span></div><div class="event-time tabular"><span class="time-label">最近收到</span>—</div><button class="switch" role="switch" aria-checked="false" aria-label="${name}" disabled></button></div>`)}</section>`
+}
+/** @param {State} s @param {FieldView[]} fields @param {Ui} ui */
+function preferences(s, fields, ui) {
+  const now = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (s.options))
+  return html`${head('其他设置', '都有默认值，不改也能用，保存后立即生效')}
+    <section class="panel-surface">${fields.map((f) => html`<div class="pref-row"><div class="pref-label-wrap"><span class="pref-label">${f.label}</span>${help(f.note)}<span class="pref-default tabular">默认 ${f.def}</span></div><label class="num-field"><input type="number" min="${f.min}" max="${f.max}" value="${now[f.key]}" data-in="pref" data-pref="${f.key}" aria-label="${f.label}"><span class="num-unit">${f.unit}</span></label></div>`)}
+      <div class="pref-footer"><button class="btn btn-ghost btn-sm" data-act="defaults">恢复默认</button><button class="btn btn-primary btn-sm" data-act="prefs" ${!ui.dirty && 'disabled'}>保存修改</button></div></section>`
+}
+/** @param {State} s @param {Ui} ui @param {number} now */
+function problems(s, ui, now) {
+  const shown = s.issues.filter((i) => ui.filter === 'all' || (ui.filter === 'open') === !i.endAt)
+  const act = (/** @type {State['issues'][number]} */ i) => i.endAt || !i.act ? '' : i.act === 'reconnect' ? html`<button class="btn btn-secondary btn-sm" data-act="to-panel">去侧边栏重连</button>` : i.act === 'retry' ? html`<button class="btn btn-secondary btn-sm" data-act="retry">立即重试</button>` : html`<button class="btn btn-secondary btn-sm" data-act="bot" data-id="${i.id}">设置</button>`
+  return html`${head('最近问题', '查看连接异常记录与恢复情况', html`<div class="row">${seg('filter', ui.filter, [['all', '全部'], ['open', '待处理'], ['done', '已恢复']], '筛选')}<button class="btn btn-ghost btn-sm" data-act="clear">清空已恢复</button></div>`)}
+    <section class="panel-surface">${shown.length ? shown.map((i) => html`<div class="issue-row" data-key="${i.key}-${i.at}"><div class="issue-left"><span class="dot ${i.endAt ? 'dot-muted' : `dot-${i.level}`}"></span><div class="issue-body"><div class="issue-head"><span class="issue-source">${i.source}</span><span class="status-pill ${i.endAt ? 'muted' : i.level}">${i.endAt ? '已恢复' : i.badge}</span><span class="issue-time tabular">${when(i.at, now)}</span></div><span class="issue-msg">${i.msg}</span></div></div>${act(i)}</div>`) : html`<div class="empty-inline big">暂无相关记录</div>`}</section>`
+}
+/** 登录着的人的头像：名字最后一个字。 @param {State} s @param {string} size */
+const face = (s, size = '') => (s.login.who ? html`<div class="avatar ${size}">${[...s.login.who.name].at(-1)}<span class="avatar-dot"></span></div>` : html`<div class="avatar ${size} none">${ICONS.user}</div>`)
+/** @param {State} s @param {Ui} ui */
+function account(s, ui) {
+  const w = s.login.who
+  return html`${head('账号与数据', '管理当前登录的钉钉账号或清理本机数据')}
+    <section class="panel-surface account-card"><div class="account-card-left">${face(s, 'avatar-lg')}${w ? html`<div><div class="row"><span class="account-name">${w.name}</span><span class="status-pill ok">在线</span><span class="status-pill muted">本机 bot 共用</span></div><div class="account-sub">${w.org}</div></div>` : html`<div class="row"><span class="account-name">钉钉登录</span>${s.login.checked && html`<span class="status-pill muted">${NONE}</span>`}</div>`}</div>
+      ${w && html`<div class="row"><button class="btn btn-secondary btn-sm" data-act="switch">换一个账号</button>${ui.leaving ? html`<button class="btn btn-danger btn-sm" data-act="login-out" data-tip="这台电脑上的 bot 也不能再用钉钉">确认退出</button><button class="btn btn-ghost btn-sm" data-act="leave">取消</button>` : html`<button class="btn btn-danger-outline btn-sm" data-act="leave">退出登录</button>`}</div>`}</section>
+    <section class="danger-zone"><div><h2 class="danger-title">删除全部设置和记录</h2><p class="danger-desc">清空所有机器人连接、设置、本机消息记录与附件；不会删除钉钉里的机器人。</p></div><div class="row">${s.root && help(`设置、消息记录、附件和日志存在 ${s.root}；机器人的密钥存在系统密码库里`)}<button class="btn btn-danger-outline btn-sm" data-act="wipe">删除全部设置和记录</button></div></section>`
+}
+/** 删除前再问一次。 @param {State} s @param {boolean} agreed */
+export function wipeAsk(s, agreed) {
+  const n = linkedOf(s).length
+  return html`<div class="dialog-body"><h2 class="dialog-title">${ICONS.webAlert}删除全部设置和记录？</h2>
+    <ul class="dialog-list">${n > 0 && html`<li>断开并清空本机全部 ${n} 个机器人连接</li>`}<li>清空其他设置</li><li>删除本机保存的消息记录、附件和日志</li></ul>
+    <p class="dialog-note">钉钉里的机器人不会被删除，如不再需要请到钉钉后台移除。</p><label class="check-label"><input type="checkbox" data-in="wipe"><span>我知道删掉后无法恢复</span></label></div>
+    <div class="dialog-foot"><button class="btn btn-secondary btn-sm" data-act="wipe-no">取消</button><button class="btn btn-danger btn-sm" data-act="wipe-yes" ${!agreed && 'disabled'}>确认全部删除</button></div>`
+}

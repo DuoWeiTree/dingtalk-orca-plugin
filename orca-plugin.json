@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 2,
+  "id": "dingtalk",
+  "name": "钉钉",
+  "version": "0.1.0",
+  "description": "把钉钉机器人收到的消息交给 Orca bot，再把回答发回钉钉。",
+  "license": "MIT",
+  "repository": "https://github.com/DuoWeiTree/dingtalk-orca-plugin",
+  "homepage": "https://github.com/DuoWeiTree/dingtalk-orca-plugin",
+  "engines": { "orca": ">=1.4.323" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [{ "id": "main", "title": "钉钉", "icon": "bot", "entry": "src/ui/panel.html" }],
+    "commands": [{ "id": "open", "title": "钉钉：打开面板" }, { "id": "check", "title": "钉钉：重新检查设置" }],
+    "statusBarItems": [{ "id": "state", "text": "钉钉：正在检查", "icon": "bot", "command": "open" }]
+  },
+  "capabilities": [{ "kind": "secrets:own" }]
+}

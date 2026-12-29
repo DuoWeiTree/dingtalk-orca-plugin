@@ -1,0 +1,78 @@
+// 面板和本机网页画出来的样子：每种情况都有话说，别人起的名字进不了网页代码，还没做的功能如实写「还没有」。
+import { readFileSync } from 'node:fs'
+import { assert, test } from 'orca/testing'
+import type { Health } from '../src/checks'
+import { DEFAULTS } from '../src/fields'
+import type { Issue } from '../src/issues'
+import type { BotRow, Connection, Scan, State, Traffic } from '../src/protocol'
+import { qrPath } from '../src/qr'
+import { panel } from '../src/ui/panel-view.js'
+import { page, wipeAsk } from '../src/ui/web-view.js'
+import { SCAN_URL } from './help'
+const NOW = Date.now(), H = (o: Partial<Health> = {}): Health => ({ tone: 'success', word: '已连接', detail: '收发正常', how: '', act: '', ...o }), LOST = H({ tone: 'danger', word: '需重连', detail: '钉钉里的机器人已被删除或重置', act: 'reconnect' })
+const T = (o: Partial<Traffic> = {}): Traffic => ({ since: NOW - 3600000, lastAt: 0, downSince: 0, downTimes: 0, downSeconds: 0, waiting: 0, waitingSince: 0, trouble: null, code: null, strangers: [], ...o })
+const C = (o: Partial<Connection> = {}): Connection => ({ id: 'x1', robotName: '小甲助手', named: true, robotId: 'robot-id-full', health: H(), ownerName: '甲', confirmed: true, who: 'owner', files: 'list', list: [], outside: 'reply', reply: '不在范围内', live: T(), ...o })
+const R = (o: Partial<BotRow> = {}): BotRow => ({ botId: 'b1', botName: '小甲', paused: false, gone: false, foundAt: 0, connection: null, ...o }), LINKED = R({ connection: C() }), TWO = [LINKED, R({ botId: 'b2', botName: '小乙' })]
+const S = (o: Partial<State> = {}): State => ({ checking: false, checkedAt: 1, overall: { text: '', tone: 'warning' }, problems: [], canKeep: true, rows: TWO, scan: null, view: { at: 'list' }, login: { checked: true, who: null, step: null }, issues: [], spare: [], options: { ...DEFAULTS }, root: '/r', ...o })
+const SCAN = (o: Partial<Scan> = {}): Scan => ({ n: 1, botId: 'b2', botName: '小乙', status: 'WAITING', qr: qrPath(SCAN_URL), expiresAt: NOW + 600000, message: '', note: '', ...o })
+const I = (o: Partial<Issue> = {}): Issue => ({ key: 'k', source: '小甲', level: 'danger', badge: '需重连', msg: '钉钉里的机器人已被删除', act: 'reconnect', botId: 'b1', id: 'x1', at: NOW, endAt: 0, ...o })
+const P = (s: Partial<State> = {}, ui = {}) => String(panel(S(s), { drawer: false, open: '', asking: '', busy: '', menu: '', ...ui }, NOW))
+const FIELD = [{ key: 'holdSeconds', label: '话没说完时，最多等多久', note: '说明', unit: '秒', def: 60, min: 10, max: 600 }]
+const W = (s: Partial<State> = {}, ui = {}) => String(page(S(s), FIELD, { tab: 'connections', bot: '', want: '', agreed: false, manual: false, eye: false, leaving: false, filter: 'all', dirty: false, ...ui }, NOW))
+const has = (t: string, ...w: string[]) => { for (const x of w) assert.ok(t.includes(x), `少了：${x}`) }, not = (t: string, ...w: string[]) => { for (const x of w) assert.ok(!t.includes(x), `多了：${x}`) }
+const JARGON = /Client ID|Client Secret|AppKey|AppSecret|Stream|MCP|mcp|工具/
+/** 这个按钮能不能点。 */
+const off = (t: string, act: string) => new RegExp(`<button[^>]*data-act="${act}"[^>]* disabled`).test(t)
+
+test('二维码：四周留白，画的点都在里面', () => { const q = qrPath(SCAN_URL + 'x'.repeat(200)), at = [...q.path.matchAll(/M(\d+)[ ,](\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]); assert.ok(at.length > 100); assert.ok(at.flat().every((n) => n >= 2 && n < q.size - 2)) })
+test('面板列表：连着的能复制、能设置、能断开；没连的一个「连接」；没有专业词，不提工具；没做的写还没有', () => {
+  const t = P(); has(t, '小甲助手', '复制给同事', 'data-text="robot-id-full"', '设置', '断开', '小乙', '>连接</button>', '这里只显示这台电脑上的 bot', '钉钉登录', '个人事件 还没有', '更多设置'); assert.ok(!JARGON.test(t)); assert.ok(!off(t, 'connect')); not(t, '确认断开', '刚发现')
+  has(P({}, { asking: 'x1' }), '确认断开', '取消', 'data-tip="不会删钉钉里的机器人"'); not(t, '不会删'); const note = '换了机器人，名单已清空', done = SCAN({ botId: 'b1', status: 'SUCCESS', qr: null, note }); has(P({ scan: done }), note, '知道了'); not(P({ scan: { ...done, note: '' } }), '知道了'); has(P({ scan: done, view: { at: 'connect', botId: 'b1' } }), note, '已连上钉钉'); has(P({ rows: [R({ foundAt: NOW - 5000 })] }), '刚发现'); not(P({ rows: [R({ foundAt: NOW - 61000 })] }), '刚发现'); not(P({ rows: [R({ connection: C({ named: false }) })] }), '复制给同事')
+  has(P({ rows: [] }), '还没有 bot'); has(P({ rows: [], checkedAt: 0 }), 'spinner'); assert.ok(off(P({ canKeep: false }), 'connect')); assert.ok(off(P({ checkedAt: 0 }), 'connect'))
+})
+test('面板：不正常的说得出原因，点一下能处理；异常的数目和清单对得上', () => {
+  const rows = [R({ connection: C({ health: LOST }) })], t = P({ rows, issues: [I(), I({ key: 'old', endAt: NOW })] }); has(t, '需重连', '重连</button>', '<span class="tabular">1</span>'); not(t, 'row-alert-strip', 'issue-item')
+  has(P({ rows }, { open: 'x1' }), LOST.detail, '重连</button>'); not(P({ rows }, { open: 'x1' }), '重新连接'); has(P({ rows, issues: [I()] }, { drawer: true }), '1 处需要关注', '钉钉里的机器人已被删除'); has(P({ rows: [R({ connection: C({ health: H({ tone: 'warning', word: '重连中', act: 'retry' }) }) })] }, { open: 'x1' }), '立即重试')
+  const gone = P({ rows: [R({ gone: true, connection: C({ health: H({ tone: 'danger', word: 'bot 没了', how: '不要了就点「断开」。' }) }) })] }); has(gone, 'bot 没了', '断开', '<span class="count-pill tabular">0</span>'); not(gone, '在浏览器打开详细设置')
+})
+test('面板：扫码的每一步都有话说，能回去、能取消、能换新码', () => {
+  const v = (o: Partial<Scan>, x: Partial<State> = {}) => P({ view: { at: 'connect', botId: 'b2' }, scan: SCAN(o), ...x })
+  has(v({}), '连接「小乙」', '扫码选择机器人', '<path d="M', '有效期 10:00', '换一个码', '返回'); has(v({ status: 'STARTING', qr: null }), 'spinner'); has(v({ message: '现在问不到结果' }), '现在问不到结果')
+  for (const [status, ...w] of [['SCANNED', '请在手机上选择机器人'], ['SELECTING', '请在手机上选择机器人'], ['CREATING', '正在建机器人'], ['PUBLISHING', '正在发布机器人'], ['APPROVING', '等管理员审批', '取消等待', '重新打开 Orca 会接着等'], ['EXPIRED', '二维码已过期', '换一个新的码'], ['ERROR', '没连上', '某个原因', '重新扫码'], ['FAIL', '没连上', '某个原因']] as const) has(v({ status, qr: null, message: status === 'ERROR' || status === 'FAIL' ? '某个原因' : '' }), ...w)
+  has(v({ status: 'SUCCESS', qr: null }, { rows: [R({ botId: 'b2', botName: '小乙', connection: C() })] }), '已连上钉钉', '小甲助手', '复制给同事', '复制 ID', '完成')
+  const l = P({ scan: SCAN({ status: 'APPROVING', qr: null }) }); has(l, '待审批', '取消等待', '截止'); has(P({ scan: SCAN({ status: 'ERROR', qr: null }) }), '没连上'); has(P({ view: { at: 'connect', botId: 'gone' }, scan: SCAN() }), '本机 bot')
+})
+const G = (status: string, o = {}) => P({ view: { at: 'login' }, login: { checked: true, who: null, step: { n: 1, status, qr: qrPath(SCAN_URL), expiresAt: NOW + 600000, admin: '', message: '', ...o } as never } }), WHO = { name: '小测', org: '假公司' }
+test('面板：登录的每一步都有话说，都回得去；没开通时有没有管理员名字各说各的', () => {
+  for (const x of ['ENV', 'TOOL', 'CODE', 'WAITING', 'EXPIRED', 'OFFLINE', 'ERROR', 'DENIED']) { const t = G(x); has(t, 'login-close', '返回'); not(t, 'undefined', 'null', 'NaN'); assert.ok(!/dws|CLI| style=/.test(t.replace('『CLI 数据访问权限』', '')), x) }
+  has(G('WAITING'), '扫码登录钉钉', '有效期 10:00', '换一个码', 'login-open'); has(G('WAITING', { message: '现在问不到结果' }), '现在问不到结果'); has(G('EXPIRED'), '二维码已失效', '换一个新的码'); has(G('ERROR', { message: '某个原因' }), '某个原因'); has(G('DENIED'), '请联系公司管理员开通', '重新检查', '复制申请话术', 'data-text="请帮我在钉钉管理后台开通『CLI 数据访问权限』，谢谢！"'); has(G('DENIED', { admin: '张三、李四' }), '张三、李四')
+  has(P({ view: { at: 'login' }, login: { checked: true, who: WHO, step: { n: 1, status: 'SUCCESS', qr: null, expiresAt: 0, admin: '', message: '' } } }), '小测', '假公司', '进入面板')
+})
+test('登录着的是谁：面板和网页都写；菜单里能换账号、能退出，退出要再点一次；没登录写还没有', () => {
+  const l = { checked: true, who: WHO, step: null }, t = P({ login: l }); has(t, '小测', '假公司', '本机共用'); not(t, 'login-out'); has(P({ login: l }, { menu: 'open' }), '换一个账号', '退出登录'); not(P({ login: l }, { menu: 'open' }), 'login-out'); has(P({ login: l }, { menu: 'ask' }), '确认退出？', 'login-out'); has(P(), '钉钉登录', '还没有', '扫码登录钉钉'); not(P({ login: { checked: false, who: null, step: null } }), '扫码登录钉钉')
+  const w = W({ login: l }, { tab: 'account' }); has(w, '小测', '假公司', '本机 bot 共用', '换一个账号', '退出登录'); not(w, 'login-out', ' style='); has(W({ login: l }, { tab: 'account', leaving: true }), 'login-out', '确认退出'); const evil = { ...l, who: { name: '<img src=x>', org: '"><script>' } }; for (const h of [P({ login: evil }), W({ login: evil }, { tab: 'account' }), G('DENIED', { admin: '"><script>' }), G('ERROR', { message: '<script>' })]) not(h, '<img src=x', '<script>')
+})
+test('别人起的名字、发来的话里有网页代码：只当文字显示', () => {
+  const x = '<img src=x onerror="a()">\'&', c = C({ robotName: x, robotId: x, ownerName: '', who: 'list', reply: x, list: [{ key: x, name: x }], health: { ...LOST, detail: x }, live: T({ strangers: [{ key: x, name: x, at: 1 }], code: { code: x, until: NOW } }) }), s: Partial<State> = { rows: [R({ botName: x, connection: c })], issues: [I({ source: x, msg: x, key: x })], spare: [{ id: x, robotName: x }], root: x }
+  const all = [P(s, { drawer: true, open: 'x1' }), P({ ...s, view: { at: 'connect', botId: 'b1' }, scan: SCAN({ botId: 'b1', botName: x, status: 'ERROR', message: x }) }), ...['connections', 'issues', 'account'].map((tab) => W(s, { tab, manual: true })), String(wipeAsk(S(s), false))]; for (const t of all) { not(t, '<img', 'onerror="'); assert.ok(!/undefined|\[object|NaN|null/.test(t), t.match(/.{30}(undefined|\[object|NaN|null).{10}/)?.[0]) }
+})
+test('网页的连接页：情况、复制、三种范围；放宽要先勾；名单能加能去；没有内联样式（会被挡掉）', () => {
+  const t = W(); has(t, '机器人连接', '持续连通', '1 小时', '只有主人', '名单外的人来找时', '谁可以让它发文件', '只能发这个 bot 自己文件夹里的文件'); not(t, '前请确认', '已在名单里'); assert.ok(!JARGON.test(t))
+  const w = W({}, { want: 'everyone' }); has(w, '放宽为「所有人」前请确认', '同事有可能通过它看到您本人的消息', '我了解这个风险'); assert.ok(off(w, 'widen')); assert.ok(!off(W({}, { want: 'everyone', agreed: true }), 'widen')); not(w, '名单外的人来找时'); has(W({ rows: [R({ connection: C({ who: 'everyone', confirmed: false }) })] }), '放宽为「所有人」前请确认')
+  const l = W({ rows: [R({ connection: C({ who: 'list', list: [{ key: 'k1', name: '乙' }], live: T({ strangers: [{ key: 'k2', name: '丙', at: 1 }, { key: 'k1', name: '乙', at: 1 }] }) }) })] }); has(l, '1 人', '移除', '加入'); assert.equal(l.split('data-act="person-in"').length, 2); has(W({ rows: [R({ connection: C({ who: 'list' }) })] }), '名单还是空的', '最近没有其他人找过它')
+  has(W({ rows: [R({ connection: C({ ownerName: '' }) })] }), '还不知道谁是主人', '给我口令'); has(W({ rows: [R({ connection: C({ ownerName: '', live: T({ code: { code: '绑定-ABCD', until: NOW } }) }) })] }), '绑定-ABCD', '换一句')
+  const m = W({ spare: [{ id: 'x9', robotName: '旧机器人' }] }, { manual: true }); has(m, '机器人 ID', '密钥', 'type="password"', '用以前存好的「旧机器人」', '<option value="b2">'); not(m, '<option value="b1">'); has(W({ rows: [] }), '还没有连上的机器人')
+  for (const tab of ['connections', 'events', 'preferences', 'issues', 'account']) assert.ok(!/ style=| on\w+=/.test(W({ issues: [I()] }, { tab, manual: true })))
+})
+test('网页的其他几页：个人事件七行都是还没有；设置、问题、删除全部', () => {
+  const e = W({}, { tab: 'events' }); assert.equal(e.split('role="switch"').length, 8); assert.equal(e.split('aria-checked="false"').length, 8); has(e, '打开后只接收并保存，不会自动回复，也不会叫醒 bot'); assert.equal(e.split('disabled').length, 8)
+  const p = W({}, { tab: 'preferences' }); has(p, 'value="60"', '默认 60', '恢复默认'); assert.ok(off(p, 'prefs')); assert.ok(!off(W({}, { tab: 'preferences', dirty: true }), 'prefs'))
+  const issues = [I(), I({ key: 'b', source: '小乙', endAt: NOW, msg: '断过' }), I({ key: 'c', act: 'retry' }), I({ key: 'd', act: 'settings' })], q = (filter: string) => W({ issues }, { tab: 'issues', filter }); has(q('all'), '去侧边栏重连', '立即重试', '>设置</button>', '断过', '已恢复'); not(q('open'), '断过'); not(q('done'), '去侧边栏重连'); has(W({}, { tab: 'issues' }), '暂无相关记录')
+  has(W({}, { tab: 'account' }), '删除全部设置和记录', '不会删除钉钉里的机器人', '/r'); const d = String(wipeAsk(S(), false)); has(d, '全部 1 个机器人连接', '无法恢复'); assert.ok(off(d, 'wipe-yes')); assert.ok(!off(String(wipeAsk(S(), true)), 'wipe-yes'))
+})
+test('样子只有一份：颜色变量、按钮、转圈都在共用的那份里，两边用到的变量都有，深色和浅色一样全；图标线宽统一', () => {
+  const read = (n: string) => readFileSync(new URL(`../src/ui/${n}`, import.meta.url), 'utf8'), theme = read('theme.css'), names = (t: string) => [...t.matchAll(/^\s+(--[\w-]+):/gm)].map((m) => m[1]!), cutAt = theme.indexOf('html.dark {'), light = names(theme.slice(0, cutAt)), dark = names(theme.slice(cutAt))
+  for (const f of ['panel.css', 'web.css']) { const t = read(f); assert.deepEqual(names(t), [], f); assert.ok(!/^\.(btn|spinner|help-chip)[\w-]* \{/m.test(t), f); for (const m of t.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(light.includes(m[1]!), `${f} 用了没有的 ${m[1]}`) }
+  assert.deepEqual(light.filter((n) => /^--(bg|border|text-(primary|secondary|muted|inverse)|accent|ok|warn|danger|tooltip|shadow)/.test(n) && !dark.includes(n)), [])
+  for (const m of read('common.js').matchAll(/<svg width="(\d+)".*?<\/svg>/g)) for (const w of m[0].matchAll(/stroke-width="([\d.]+)"/g)) assert.equal(w[1], Number(m[1]) >= 20 ? '1.75' : '1.5', m[0].slice(0, 80))
+})

@@ -1,0 +1,35 @@
+// 统一目录：插件要保存的东西都放这里，不放插件目录。
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+
+export const HOME_ENV = 'DINGTALK_ORCA_HOME'
+export type Home = { root: string; config: string; data: string; logs: string; /** 上次启动的记录，用来说清为什么重启。 */ run: string; /** 最近的问题。 */ issues: string }
+
+/** 注意：Orca 启动插件时只放行少数环境变量，这个变量在真 Orca 里传不进来，主要给测试用。 */
+export function homePaths(env: NodeJS.ProcessEnv = process.env): Home {
+  const custom = env[HOME_ENV]?.trim()
+  if (custom && !path.isAbsolute(custom)) throw new Error(`环境变量 ${HOME_ENV} 要写完整路径，现在是「${custom}」`)
+  const root = custom || path.join(homedir(), '.dingtalk-orca')
+  return { root, config: path.join(root, 'config.json'), data: path.join(root, 'data'), logs: path.join(root, 'logs'), run: path.join(root, 'last-run.json'), issues: path.join(root, 'issues.json') }
+}
+/** 建好目录，权限只给本人。返回做过的调整，给日志用。 */
+export function prepareHome(h: Home): string[] {
+  const notes: string[] = []
+  if (existsSync(h.root)) {
+    if (!statSync(h.root).isDirectory()) throw new Error(`${h.root} 已经存在，但不是文件夹`)
+    const inside = readdirSync(h.root) // 不是我们的文件夹就不动它，免得改坏别人的权限
+    if (inside.length && !inside.some((f) => ['config.json', 'data', 'logs', 'last-run.json', 'issues.json'].includes(f))) throw new Error(`${h.root} 里已经有别的东西，不像是这个插件的目录`)
+  }
+  for (const d of [h.root, h.data, h.logs]) {
+    if (!existsSync(d)) { mkdirSync(d, { recursive: true, mode: 0o700 }); notes.push(`新建 ${d}`) }
+    tighten(d, 0o700, notes)
+  }
+  if (existsSync(h.config)) tighten(h.config, 0o600, notes)
+  return notes
+}
+function tighten(p: string, mode: number, notes: string[]): void {
+  if (process.platform === 'win32') return // Windows 没有这种权限位，靠用户目录本身的权限
+  const now = statSync(p).mode & 0o777
+  if (now & ~mode) { chmodSync(p, mode); notes.push(`${p} 的权限从 ${now.toString(8)} 收紧到 ${mode.toString(8)}`) }
+}

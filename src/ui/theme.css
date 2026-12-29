@@ -1,0 +1,257 @@
+/* =========================================================
+   面板和本机网页共用的样子：颜色、字号、按钮、转圈、焦点环、悬停提示。
+   变量照统一的设计定义抄，两边只在这里改；各自的排版在 panel.css 和 web.css。
+   ========================================================= */
+:root {
+  /* 字 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Menlo", "Consolas", monospace;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+
+  /* 间距 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+
+  /* 圆角 */
+  --radius-xs: 5px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* 动效 */
+  --dur-fast: 120ms;
+  --dur-normal: 180ms;
+  --dur-slow: 240ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* 浅色 */
+  --bg-panel: #F6F6F3;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EFEFEA;
+  --bg-hover: rgba(20, 22, 26, 0.045);
+  --bg-active: rgba(20, 22, 26, 0.08);
+
+  --border: rgba(20, 22, 26, 0.085);
+  --border-strong: rgba(20, 22, 26, 0.16);
+
+  --text-primary: #14161A;
+  --text-secondary: #565D6B;
+  --text-muted: #697180;
+  --text-inverse: #FFFFFF;
+
+  --accent: #1D63ED;
+  --accent-hover: #1552CC;
+  --accent-fill: #1D63ED;
+  --accent-fill-hover: #1552CC;
+  --accent-soft: rgba(29, 99, 237, 0.09);
+  --accent-soft-strong: rgba(29, 99, 237, 0.16);
+
+  --ok: #0B8058;
+  --ok-soft: rgba(11, 128, 88, 0.10);
+  --warn: #A65E00;
+  --warn-soft: rgba(166, 94, 0, 0.10);
+  --warn-border: rgba(166, 94, 0, 0.30);
+  --danger: #CF2A48;
+  --danger-fill: #CF2A48;
+  --danger-fill-hover: #B3203B;
+  --danger-soft: rgba(207, 42, 72, 0.10);
+  --danger-border: rgba(207, 42, 72, 0.26);
+
+  --tooltip-bg: #1B1E24;
+  --tooltip-text: #F4F5F7;
+  /* 二维码在深色里也得是白底黑点，不然扫不出来 */
+  --qr-fg: #14161A;
+  --qr-bg: #FFFFFF;
+
+  --shadow-card: 0 1px 2px rgba(20, 22, 26, 0.04);
+  --shadow-pop: 0 12px 30px -6px rgba(20, 22, 26, 0.16), 0 2px 6px -2px rgba(20, 22, 26, 0.06);
+}
+
+html.dark {
+  --bg-panel: #13151A;
+  --bg-surface: #1B1E25;
+  --bg-subtle: #22262F;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.095);
+
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  --text-primary: #EEF0F4;
+  --text-secondary: #9CA3B2;
+  --text-muted: #838B9C;
+  --text-inverse: #0D1015;
+
+  --accent: #5B97FF;
+  --accent-hover: #78ABFF;
+  --accent-fill: #2E6FE8;
+  --accent-fill-hover: #3F7EF0;
+  --accent-soft: rgba(91, 151, 255, 0.14);
+  --accent-soft-strong: rgba(91, 151, 255, 0.22);
+
+  --ok: #25C28E;
+  --ok-soft: rgba(37, 194, 142, 0.14);
+  --warn: #F0A935;
+  --warn-soft: rgba(240, 169, 53, 0.14);
+  --warn-border: rgba(240, 169, 53, 0.34);
+  --danger: #F25C75;
+  --danger-fill: #D4314F;
+  --danger-fill-hover: #E3405E;
+  --danger-soft: rgba(242, 92, 117, 0.15);
+  --danger-border: rgba(242, 92, 117, 0.32);
+
+  --tooltip-bg: #2A2F3A;
+  --tooltip-text: #F4F5F7;
+
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  --shadow-pop: 0 16px 36px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.09);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+::selection {
+  background: var(--accent-soft-strong);
+  color: var(--text-primary);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* 用键盘走到哪，哪里就有一圈 */
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+[tabindex]:focus-visible,
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input:not([type="checkbox"]):focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.7px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: spin 750ms linear infinite;
+  flex-shrink: 0;
+}
+.btn .spinner { width: 12px; height: 12px; }
+
+/* 按钮：高矮、字号只由 .btn / .btn-sm / .btn-xs 管 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-sm { height: 26px; padding: 0 9px; font-size: 12px; }
+.btn-xs { height: 24px; padding: 0 7px; font-size: 11.5px; border-radius: var(--radius-xs); }
+
+/* 下面这些只管颜色和边框 */
+.btn-primary { background: var(--accent-fill); color: #FFFFFF; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
+.btn-secondary { background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-strong); }
+.btn-secondary:hover:not(:disabled) { background: var(--bg-subtle); }
+.btn-soft { background: var(--accent-soft); color: var(--accent); }
+.btn-soft:hover:not(:disabled) { background: var(--accent-soft-strong); }
+.btn-ghost { color: var(--text-secondary); }
+.btn-ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.btn-danger { background: var(--danger-fill); color: #FFFFFF; }
+.btn-danger:hover:not(:disabled) { background: var(--danger-fill-hover); }
+.btn-danger-ghost { color: var(--danger); }
+.btn-danger-ghost:hover:not(:disabled) { background: var(--danger-soft); }
+.btn-danger-outline { background: var(--bg-surface); color: var(--danger); border: 1px solid var(--danger-border); }
+.btn-danger-outline:hover:not(:disabled) { background: var(--danger-soft); }
+
+.help-chip {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: help;
+  flex-shrink: 0;
+  transition: border-color var(--dur-fast), color var(--dur-fast), background var(--dur-fast);
+}
+.help-chip:hover, .help-chip:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  position: relative;
+}
+.dot-ok { background: var(--ok); }
+.dot-warn { background: var(--warn); }
+.dot-danger { background: var(--danger); }
+.dot-muted { background: var(--text-muted); opacity: 0.45; }
+
+#tooltip {
+  position: absolute;
+  z-index: 90;
+  max-width: min(220px, calc(100cqi - 16px));
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--tooltip-bg);
+  color: var(--tooltip-text);
+  font-size: 11.5px;
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  box-shadow: var(--shadow-pop);
+  overflow-wrap: anywhere;
+}
+#tooltip.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.copy-box { position: fixed; top: 0; left: -999px; opacity: 0; }

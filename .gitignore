@@ -1,0 +1,5 @@
+# 本机测试内容不进仓库
+testing/
+
+node_modules/
+.orca/
