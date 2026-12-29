@@ -107,7 +107,7 @@ if(a[1]==='show')there?ok({terminal:{title:read('term-'+t),connected:true}}):no(
 if(a[1]==='close'){fs.rmSync(D+'term-'+t);ok({})}
 if(a[1]==='inbox')ok({messages:read('answers.txt').split('\\n').filter(Boolean).map((x)=>JSON.parse(x)).reverse()});
 if(a[1]==='send'){let c=arg('--chat');if(read('closed.txt').includes(c))no('bot_chat_not_found','聊天没了');const id='msg_'+process.pid;if(c==='new')c='chat-'+process.pid;
-fs.appendFileSync(D+'sent.txt',JSON.stringify({id,chat:c,asked:arg('--chat'),from:arg('--from'),to:arg('--to'),subject:arg('--subject'),body:fs.readFileSync(0,'utf8')})+'\\n');ok({message:{id,to_handle:'orca_session_id:'+c}})}
+fs.appendFileSync(D+'sent.txt',JSON.stringify({id,chat:c,asked:arg('--chat'),from:arg('--from'),to:arg('--to'),subject:arg('--subject'),body:fs.readFileSync(0,'utf8')})+'\\n');if(fs.existsSync(D+'slow'))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,600);ok({message:{id,to_handle:'orca_session_id:'+c}})}
 no('unknown',a.join(' '))
 `, { mode: 0o755 }); return f
 }

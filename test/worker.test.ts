@@ -36,7 +36,7 @@ const bar = (b: Awaited<ReturnType<typeof box>>) => (b.host().callsOf('statusBar
 const LINKED = { id: 'x1', robot: { clientId: CLIENT }, bot: { id: 'b1', name: '小甲' }, owner: { staffId: 'staff-000111', name: '甲', boundAt: 'x' }, confirmed: { botId: 'b1', who: 'owner', at: 'x' } }, KEY = { 'robot.clientSecret.x1': SECRET }
 
 test('第一次装：列出每个 bot，都没连，也没有报错，不去找钉钉', async () => {
-  const b = await box(), s = await b.settle(); assert.equal(s.overall.text, '钉钉：还没连接'); assert.equal(bar(b), s.overall.text); assert.deepEqual(s.problems, []); assert.deepEqual(s.rows.map((r) => [r.botName, r.paused, r.connection]), [['小甲', false, null], ['小乙', true, null]])
+  const b = await box(), s = await b.settle(); assert.equal(s.overall.text, '钉钉：未登录'); assert.equal(bar(b), s.overall.text); assert.deepEqual(s.problems, []); assert.deepEqual(s.rows.map((r) => [r.botName, r.paused, r.connection]), [['小甲', false, null], ['小乙', true, null]])
   assert.deepEqual([b.ding.seen, b.ding.calls, s.issues, s.rows.map((r) => r.foundAt)], [[], [], [], [0, 0]]); await b.end()
 })
 test('别的电脑上的 bot：不显示，也不让在这里连', async () => {

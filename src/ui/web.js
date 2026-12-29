@@ -1,12 +1,14 @@
 // 本机网页：每秒问一次后台有没有变化，把点的按钮告诉后台。通行证只留在这个标签页里。
-import { arrows, copy, draw, EVENTS, html, tips, toast } from './common.js'
+import { arrows, copy, draw, EVENTS, html, modeOf, tips, toast, unpick } from './common.js'
 import { chosen, page, TABS, wipeAsk } from './web-view.js'
 /** @import { FieldView, State, WebActions, Actions, Done } from '../protocol' */
 /** @import { Ui } from './web-view.js' */
 const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id)), app = $('app'), dialog = /** @type {HTMLDialogElement} */ ($('wipe'))
 const dark = matchMedia('(prefers-color-scheme: dark)'), paint = () => document.documentElement.classList.toggle('dark', dark.matches); paint(); dark.addEventListener('change', paint)
 let state = /** @type {State | null} */ (null), fields = /** @type {FieldView[]} */ ([]), version = -1, over = false, wiping = false
-let ui = /** @type {Ui} */ ({ tab: 'connections', bot: '', want: '', agreed: false, manual: false, eye: false, leaving: false, filter: 'all', dirty: false })
+/** 还没确认的改动：换一页就作废。 */
+const NOTYET = { sure: false, ack: false, pick: '' }
+let ui = /** @type {Ui} */ ({ tab: 'connections', bot: '', want: '', agreed: false, manual: false, eye: false, leaving: false, filter: 'all', dirty: false, ...NOTYET })
 const show = () => { if (state && !over) { draw(app, page(state, fields, ui)); if (dialog.open) draw(dialog, wipeAsk(state, wiping)) } }
 const change = (/** @type {Partial<Ui>} */ x) => { ui = { ...ui, ...x }; show() }
 /** 后台没了，或者通行证作废了：Orca 关过、插件重启过。这一页没法再用，要重新打开。 */
@@ -37,7 +39,7 @@ const save = (/** @type {object} */ x) => { const c = state && chosen(state, ui)
 /** @type {Record<string, (d: DOMStringMap, el: HTMLElement) => unknown>} */
 const acts = {
   copy: (d, el) => copy(d.text ?? '', el),
-  tab: (d) => change({ tab: d.id ?? '', want: '', agreed: false, dirty: false, leaving: false }),
+  tab: (d) => change({ tab: d.id ?? '', want: '', agreed: false, dirty: false, leaving: false, ...NOTYET }),
   bot: (d) => change({ tab: 'connections', bot: d.id ?? '', want: '', agreed: false }),
   who: async (d) => {
     const c = state && chosen(state, ui)?.connection, rank = ['owner', 'list', 'everyone'], to = d.v ?? ''; if (!c) return
@@ -53,6 +55,8 @@ const acts = {
   join: async () => { const [bot, id, key] = ['#m-bot', '#m-id', '#m-key'].map(input); if (!bot || !id || !key) return; const r = await act('connect.manual', { botId: bot.value, clientId: id.value, clientSecret: key.value }); if (r.ok) { const b = bot.value; id.value = key.value = ''; change({ manual: false, eye: false, bot: b }) } },
   spare: async (d) => { const bot = input('#m-bot'); if (!bot) return; const b = bot.value, r = await act('connect.spare', { botId: b, id: d.id }); if (r.ok) change({ manual: false, bot: b }) },
   event: async (d) => { if (!d.v || !d.id) return; const on = d.v === 'on', r = await act('event.set', { id: d.id, on }); if (r.ok) { waiting.set(d.id, on); settled() } },
+  mode: async (d) => { const m = d.v ?? 'off', r = await act('event.mode', { mode: m, botId: d.bot || state?.modeBot?.id || '', agreed: m === 'auto' }); if (r.ok) change(NOTYET) },
+  sure: () => { if (state && modeOf(state).at !== 'auto') change({ sure: true, ack: false }) }, unsure: () => change(NOTYET), 'to-login': () => toast('请在 Orca 右侧「钉钉」面板扫码登录'),
   prefs: async () => { const r = await act('options.save', { values: Object.fromEntries(prefs().map((i) => [i.dataset.pref, i.value])) }); if (r.ok) { change({ dirty: false }); refill() } },
   defaults: async () => { const r = await act('options.save', { values: Object.fromEntries(fields.map((f) => [f.key, ''])) }); if (r.ok) { change({ dirty: false }); refill() } },
   filter: (d) => change({ filter: d.v ?? 'all' }), clear: () => act('issues.clear'), retry: () => act('check.run'), 'to-panel': () => toast('请在 Orca 右侧边栏点「重连」扫码'),
@@ -69,7 +73,13 @@ document.addEventListener('click', async (e) => {
 })
 document.addEventListener('input', (e) => {
   const i = e.target; if (!(i instanceof HTMLInputElement)) return
+  if (i.dataset.in === 'ack') return change({ ack: i.checked })
   if (i.dataset.in === 'agreed') change({ agreed: i.checked }); else if (i.dataset.in === 'wipe') { wiping = i.checked; show() } else if (i.dataset.in === 'pref' && !ui.dirty) change({ dirty: true })
+})
+document.addEventListener('change', (e) => {
+  const i = e.target; if (!(i instanceof HTMLSelectElement)) return
+  if (i.dataset.in === 'pick') change({ pick: i.value })
+  else if (i.dataset.in === 'swap' && state) act('event.mode', { mode: state.mode, botId: i.value, agreed: state.mode === 'auto' }).then((r) => { if (!r.ok) unpick(i) }, (x) => { unpick(i); failed(x) }) // 正开着时换 bot
 })
 document.addEventListener('keydown', (e) => { const g = e.target instanceof Element ? e.target.closest('[role=radiogroup]') : null; if (g) arrows(e, g) }) // 只挪过去，按回车才算选
 tips(document.body)

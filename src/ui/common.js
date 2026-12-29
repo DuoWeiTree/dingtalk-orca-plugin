@@ -28,6 +28,9 @@ export const ICONS = {
   phone: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="6.5" y="3" width="11" height="18" rx="2.5" stroke="currentColor" stroke-width="1.75"/><path d="M10.5 17.5h3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   clock: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.75"/><path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   alert: raw('<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M8 5v3.4M8 11h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
+  browser: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="15" rx="2.5" stroke="currentColor" stroke-width="1.75"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.75"/><circle cx="6.2" cy="6.8" r="0.8" fill="currentColor"/><circle cx="8.8" cy="6.8" r="0.8" fill="currentColor"/></svg>'),
+  link: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l2.1-2.1a4.5 4.5 0 0 0-6.4-6.4L10.8 6.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-2.1 2.1a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>'),
+  building: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="4.5" y="4" width="15" height="16" rx="2" stroke="currentColor" stroke-width="1.75"/><path d="M9 8.5h1.5M13.5 8.5H15M9 12.5h1.5M13.5 12.5H15M10.5 20v-3.5h3V20" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   alertLg: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.75"/><path d="M12 8v4.5M12 16h.01" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   switchUser: raw('<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 6h9.5L10 3.5M13 10H3.5L6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   logout: raw('<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M6 2.8H4a1.5 1.5 0 0 0-1.5 1.5v7.4A1.5 1.5 0 0 0 4 13.2h2M10.2 11L13.2 8L10.2 5M13 8H6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
@@ -43,7 +46,13 @@ export const ICONS = {
   chevron: raw('<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4.5 6.2L8 9.7L11.5 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   eye: raw('<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M1.8 8s2.2-4 6.2-4 6.2 4 6.2 4-2.2 4-6.2 4-6.2-4-6.2-4Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.7" stroke="currentColor" stroke-width="1.5"/></svg>'),
   webRefresh: raw('<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M13 8A5 5 0 1 1 11.4 4.3M13 3.2V5.8H10.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
-  msg: raw('<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4.2A1.7 1.7 0 0 1 4.7 2.5h6.6A1.7 1.7 0 0 1 13 4.2v5.1A1.7 1.7 0 0 1 11.3 11H6.5l-2.8 2.2V11H4.7A1.7 1.7 0 0 1 3 9.3V4.2z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
+  dm: raw('<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4.2A1.7 1.7 0 0 1 4.7 2.5h6.6A1.7 1.7 0 0 1 13 4.2v5.1A1.7 1.7 0 0 1 11.3 11H6.5l-2.8 2.2V11H4.7A1.7 1.7 0 0 1 3 9.3V4.2z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
+  group: raw('<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="6" cy="6" r="2.1" stroke="currentColor" stroke-width="1.5"/><path d="M2.5 12.5a3.7 3.7 0 0 1 7 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11.2" cy="6.6" r="1.6" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 12.5a3 3 0 0 1 3.2-2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
+  chevronUp: raw('<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M4.5 9.8L8 6.3L11.5 9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
+  modeOff: raw('<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M12.6 10.2A5.2 5.2 0 0 1 5.8 3.4a5.2 5.2 0 1 0 6.8 6.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>'),
+  modeCopilot: raw('<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.6" stroke="currentColor" stroke-width="1.5"/><path d="M10.4 5.6L9 9l-3.4 1.4L7 7l3.4-1.4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>'),
+  modeAuto: raw('<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M9 2L3.8 8.8H8L7 14l5.2-6.8H8L9 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>'),
+  webLock: raw('<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="7.2" width="9" height="6.3" rx="1.6" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7.2V5.4a2.5 2.5 0 0 1 5 0v1.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'),
   at: raw('<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 8v.6a1.7 1.7 0 0 0 3.3.5A6 6 0 1 0 11 13.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   mail: raw('<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2.3" y="3.5" width="11.4" height="9" rx="1.6" stroke="currentColor" stroke-width="1.5"/><path d="M2.8 4.4L8 8.5l5.2-4.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   calendar: raw('<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3.5" width="11" height="10" rx="1.6" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 2.2v2.4M10.5 2.2v2.4M2.5 6.8h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
@@ -70,9 +79,24 @@ export const ago = (t, now = Date.now()) => (now - t < 60000 ? '刚刚' : now - 
 export const left = (until, now = Date.now()) => { const s = Math.max(0, Math.round((until - now) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
 /** 发给同事的一段话。只写名字：钉钉里按名字找得到，按编号找不到。 @param {string} name */
 export const forColleague = (name) => `在钉钉顶部搜索「${name}」，点开就能直接问它。要加到群里：群设置 → 机器人 → 添加机器人，选「${name}」。`
-/** 个人事件的七个开关，编号也是图标的名字。 */
+/** 个人事件的八个开关，编号也是图标的名字。 */
 export const EVENTS = /** @type {const} */ ([
-  ['msg', '钉钉消息', '私聊与群聊新消息'], ['at', '@我的消息', '群里有人提到我'], ['mail', '邮件', '收到新钉钉邮件'], ['calendar', '日历', '日程邀请与变更'], ['stamp', '审批', '待审批与进度变化'], ['todo', '待办', '新指派与到期提醒'], ['video', '会议', '会议邀请与开始通知']])
+  ['dm', '私聊消息', '同事发来的单聊消息'], ['group', '群消息', '所在群聊的新消息'], ['at', '@我的消息', '群里有人提到我'], ['mail', '邮件', '收到新钉钉邮件'], ['calendar', '日历', '日程邀请与变更'], ['stamp', '审批', '待审批与进度变化'], ['todo', '待办', '新指派与到期提醒'], ['video', '会议', '会议邀请与开始通知']])
+
+/** @import { State } from '../protocol' */
+/** 三种模式：编号、名字、什么时候用、面板里的短说明、网页里的说明、图标。 */
+export const MODES = /** @type {const} */ ([
+  ['off', '默认', '平时', '不监听，最省内存', '不监听、最省内存，需要时让 AI 去查。', 'modeOff'], ['copilot', '副驾驶', '工作时', '监听并提醒，不动手', '监听全部事件，只提醒你、不自己动手。', 'modeCopilot'], ['auto', '全自动', '假期', '代你判断、回复和办事', '监听全部事件，自己判断、代你回复办事。', 'modeAuto']])
+/** 个人事件现在怎样，面板和网页都照这个说。at：login 没登录，choose 升级来的还没选 bot，stop 该监听却停着，off 默认，copilot、auto 正常开着。
+ * failed 是要人处理的有几项；none 是全自动开着却一项都没收着；auth 是钉钉不让发，只提醒；others 是能换过去的 bot；pick 是下拉框里该选中的那一个。 @param {State} s @param {string} picked */
+export function modeOf(s, picked = '') {
+  const h = s.halt, bots = s.rows.filter((r) => !r.gone), failed = s.events.filter((e) => e.on && e.status === 'failed').length, bad = s.events.filter((e) => e.status === 'failed').length, going = s.events.some((e) => e.status === 'on' || e.status === 'opening')
+  const cur = s.modeBot?.id ?? '', others = bots.filter((r) => r.botId !== cur && !r.paused), best = [picked, h?.why === 'paused' ? '' : cur, s.modeLast].find((id) => id && bots.some((r) => r.botId === id && !(h?.why === 'paused' && id === cur))) ?? (others[0] ?? bots[0])?.botId ?? ''
+  const mode = h && h.why !== 'choose' ? h.mode : s.mode, none = mode === 'auto' && !h && bad > 0 && !going
+  return { at: !s.login.who ? 'login' : h?.why === 'choose' ? 'choose' : h || none ? 'stop' : s.mode, mode, name: h?.name || s.modeBot?.name || '', halt: h, auth: h?.why === 'auth' || h?.why === 'denied', none, failed, bad, bots, others, pick: best }
+}
+/** 停着的那一句。 @param {ReturnType<typeof modeOf>} m */
+export const stopped = (m) => (m.none ? `有 ${m.bad} 项事件没开成，全自动已暂停` : m.auth ? `${m.halt?.why === 'auth' ? '钉钉要你先授权' : '公司的钉钉不让这样做'}，全自动已暂停` : `「${m.name}」${m.halt?.why === 'gone' ? '已被删除' : '已暂停'}，${m.mode === 'auto' ? '全自动已暂停' : m.halt?.why === 'gone' ? '监听已暂停' : '提醒已暂停'}`)
 
 // ---------- 下面的要在页面里用 ----------
 /** 只改有变化的地方：正在填的字、动画、鼠标停着的提示都不受影响。带 data-key 的按它对应。
@@ -94,7 +118,7 @@ function children(old, next) {
 /** @param {Element} old @param {Element} next */
 function attributes(old, next) {
   for (const a of Array.from(old.attributes)) if (!next.hasAttribute(a.name)) old.removeAttribute(a.name)
-  for (const a of Array.from(next.attributes)) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value)
+  for (const a of Array.from(next.attributes)) if (old.getAttribute(a.name) !== a.value) { old.setAttribute(a.name, a.value); if (a.name === 'selected' && old instanceof HTMLOptionElement) old.selected = true }
 }
 let toastTimer = 0
 /** @param {string} text */
@@ -119,6 +143,8 @@ export function tips(box) {
   box.addEventListener('mouseover', show); box.addEventListener('focusin', show); box.addEventListener('focusout', hide); box.addEventListener('mouseleave', hide); box.addEventListener('click', hide)
   box.addEventListener('scroll', hide, true); document.addEventListener('scroll', hide); document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide() })
 }
+/** 换 bot 没换成：下拉框回到原来那个。 @param {HTMLSelectElement} el */
+export const unpick = (el) => { const o = Array.from(el.options).find((x) => x.hasAttribute('selected')); if (o) o.selected = true }
 /** 用上下左右键在一组按钮里走，到头了绕回来。 @param {KeyboardEvent} e @param {Element} group */
 export function arrows(e, group) {
   const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0; if (!step) return

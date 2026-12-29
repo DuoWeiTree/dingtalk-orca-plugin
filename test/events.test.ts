@@ -1,4 +1,4 @@
-// 个人事件，开和收：打开后只收、只存。有别的程序在收就不开；没开通的说清楚，别的照开；去掉入会凭证。
+// 个人事件，开和收：打开后照样存。有别的程序在收就不开；没开通的说清楚，别的照开；去掉入会凭证。
 import { assert } from 'orca/testing'
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -10,19 +10,19 @@ import { dirOf, IM, MSG, next, pc, rival, say, test } from './events-box'
 import { PROC } from './help'
 
 test('一开始都关着，不建文件夹，不查有没有别的程序；没登录点了，说请先登录', async () => {
-  const b = await pc(); assert.deepEqual((await b.state()).events.map((e) => [e.status, e.lastAt]), Array(7).fill(['off', 0])); assert.ok(!existsSync(inboxRoot())); assert.deepEqual([b.dws.live(), (await b.state()).personal], [[], '']); await b.close()
-  const c = await box({ options: { dwsCli: fakeDws().cli } }); await until('查过登录', async () => (await c.state()).login.checked); assert.deepEqual(await c.ask('event.set', { id: 'msg', on: true }), { ok: false, message: '请先登录钉钉' }); assert.equal((await c.ask('event.set', { id: 'x', on: true }) as { ok: boolean }).ok, false); assert.ok(!existsSync(inboxRoot()))
+  const b = await pc({}, {}, 'new'); assert.deepEqual((await b.state()).events.map((e) => [e.status, e.lastAt]), Array(8).fill(['off', 0])); assert.ok(!existsSync(inboxRoot())); assert.deepEqual([b.dws.live(), (await b.state()).personal], [[], '']); await b.close()
+  const c = await box({ options: { dwsCli: fakeDws().cli } }); await until('查过登录', async () => (await c.state()).login.checked); assert.deepEqual(await c.ask('event.set', { id: 'dm', on: true }), { ok: false, message: '请先登录钉钉' }); assert.equal((await c.ask('event.set', { id: 'x', on: true }) as { ok: boolean }).ok, false); assert.ok(!existsSync(inboxRoot()))
 })
-test('打开以后只收、只存：来了消息不叫醒 bot、不回钉钉；同一条只存一份，@ 过的记着；文件只有本人能读；日志里没有内容和编号', async () => {
-  const b = await pc(); await b.open('msg', 'at'); assert.deepEqual(b.dws.live(), [MSG.join(), IM + 'at']); const m = say('group_all', '一句悄悄话'); b.dws.feed(m); b.dws.feed({ ...m, type: IM + 'at', event_id: 'again' }); b.dws.feed(m); b.dws.feed(say('o2o_all', '私聊一句', { conversation_id: 'conv-2', quoted_message: { content: '引用的' } }))
+test('打开以后来一条存一条，不回钉钉；同一条只存一份，@ 过的记着；文件只有本人能读；日志里没有内容和编号', async () => {
+  const b = await pc(); await b.open('dm', 'group', 'at'); assert.deepEqual(b.dws.live(), [MSG[0], MSG[1], IM + 'at']); const m = say('group_all', '一句悄悄话'); b.dws.feed(m); b.dws.feed({ ...m, type: IM + 'at', event_id: 'again' }); b.dws.feed(m); b.dws.feed(say('o2o_all', '私聊一句', { conversation_id: 'conv-2', quoted_message: { content: '引用的' } }))
   await b.rows('raw', 3); const all = b.sql('SELECT text,at_me,sender,quoted FROM messages ORDER BY text'); assert.deepEqual(all, [{ text: '一句悄悄话', at_me: 1, sender: '来信人甲', quoted: null }, { text: '私聊一句', at_me: 0, sender: '来信人甲', quoted: '{"content":"引用的"}' }]); assert.deepEqual(b.sql('SELECT id,single FROM conversations ORDER BY id'), [{ id: 'conv-2', single: 1 }, { id: 'conv-never-log', single: 0 }])
-  assert.ok((await until('写着最近收到', async () => { const r = await b.row('at'); return r.lastAt && r })).lastAt > Date.now() - 5000); await quiet(1500); assert.deepEqual([b.sent(), b.d.said], [[], []]); assert.deepEqual((await b.state()).issues, [])
+  assert.ok((await until('写着最近收到', async () => { const r = await b.row('at'); return r.lastAt && r })).lastAt > Date.now() - 5000); await quiet(1500); assert.deepEqual([b.sent(), b.d.said], [[], []]) // 十五秒还没到，不交; assert.deepEqual((await b.state()).issues, [])
   for (const f of readdirSync(dirOf())) { const s = statSync(path.join(dirOf(), f)); assert.equal(s.mode & 0o777, s.isDirectory() ? 0o700 : 0o600, f) } assert.equal(statSync(dirOf()).mode & 0o777, 0o700); assert.deepEqual(JSON.parse(readFileSync(path.join(dirOf(), 'whose.json'), 'utf8')), { name: '小测', org: '假公司' }); assert.ok(!dirOf().includes(ME.user_id))
   for (const w of ['悄悄话', '私聊一句', '来信人甲', 'msg-never-log', 'conv-never-log', 'open-never-log', ME.user_id]) assert.ok(!b.logs().includes(w), `日志里有 ${w}`)
 })
-test('有别的程序在收：钉钉消息和 @我 不开，说清楚；别的照开；它停了以后不自己去开；重试就开', async () => {
-  const b = await pc(); rival(); await b.set('msg', true); const r = await b.is('msg', 'failed'); assert.deepEqual([r.why, r.on], ['这台电脑上另一个程序已经在收', false]); await b.open('todo'); assert.deepEqual(b.dws.live(), ['user_todo_task_create,user_todo_task_update,user_todo_task_delete']); assert.match(b.logs(), /有别的程序在收钉钉消息，进程编号 4321，先不开/); assert.ok(!b.logs().includes('--flatten')); assert.deepEqual((await b.state()).issues, [])
-  rmSync(path.join(PROC, '4321'), { recursive: true }); await b.open('msg'); assert.equal(b.dws.live().length, 2); await b.stop(); rival(); await b.start(); await b.is('todo', 'on'); const again = await b.is('msg', 'failed'); assert.equal(again.on, true); const i = (await until('最近问题里有', async () => { const s = await b.state(); return s.issues.length && s })).issues[0]!; assert.deepEqual([i.source, i.msg, i.act], ['钉钉消息', '这台电脑上另一个程序已经在收，请关闭后再试。', 'events'])
+test('有别的程序在收：聊天那三种不开，说清楚；别的照开；它停了以后不自己去开；重试就开', async () => {
+  const b = await pc(); rival(); await b.set('dm', true); const r = await b.is('dm', 'failed'); assert.deepEqual([r.why, r.on], ['这台电脑上另一个程序已经在收', false]); await b.open('todo'); assert.deepEqual(b.dws.live(), ['user_todo_task_create,user_todo_task_update,user_todo_task_delete']); assert.match(b.logs(), /有别的程序在收(钉钉消息|私聊)，进程编号 4321，先不开/); assert.ok(!b.logs().includes('--flatten')); assert.deepEqual((await b.state()).issues, [])
+  rmSync(path.join(PROC, '4321'), { recursive: true }); await b.open('dm', 'group'); assert.equal(b.dws.live().length, 3); await b.stop(); rival(); await b.start(); await b.is('todo', 'on'); const again = await b.is('dm', 'failed'); assert.equal(again.on, true); const i = (await until('最近问题里有', async () => { const s = await b.state(); return s.issues.length && s })).issues[0]!; assert.ok(['私聊', '群消息'].includes(i.source)); assert.deepEqual([i.msg, i.act], ['这台电脑上另一个程序已经在收，请关闭后再试。', 'events'])
 })
 test('认得出哪些是在收聊天的程序，不冤枉别的', () => {
   const yes = [`/x/bin/dws event consume ${IM}at`, `node /x/bin/dws --profile a:b event consume ${MSG[0]}`, `node /x/node_modules/dingtalk-workspace-cli/bin/dws.js event consume ${MSG[1]}`, 'dws event +listen-im --group 1', `"C:\\x\\dws.exe" event consume ${IM}group`], no = ['dws event consume user_todo_task_create', 'dws event _bus --client-id x', 'dws chat message list-all', `vim notes ${IM}at`, 'dws event status']

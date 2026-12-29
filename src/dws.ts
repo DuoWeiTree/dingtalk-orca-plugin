@@ -28,8 +28,8 @@ export function dwsEnv(cli: string): NodeJS.ProcessEnv {
   const { ELECTRON_RUN_AS_NODE: _no, ...rest } = process.env; return { ...rest, PATH: [path.dirname(cli), rest.PATH].filter(Boolean).join(path.delimiter), DWS_PROXY: 'direct', DWS_LANG: 'zh', DWS_NO_UPDATE_CHECK: '1', NO_COLOR: '1' }
 }
 /** 运行一条 dws 命令，等它结束。 */
-export function runDws(cli: string, args: string[], timeoutMs: number, onErr?: (all: string) => void, cwd?: string): { child: ChildProcess; done: Promise<Ran> } {
-  const t0 = Date.now(), run = command(cli, args), child = whole(spawn(run.file, run.args, { cwd, env: dwsEnv(cli), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: run.shell }), run.shell)
+export function runDws(cli: string, args: string[], timeoutMs: number, onErr?: (all: string) => void, cwd?: string, more?: NodeJS.ProcessEnv): { child: ChildProcess; done: Promise<Ran> } {
+  const t0 = Date.now(), run = command(cli, args), child = whole(spawn(run.file, run.args, { cwd, env: { ...dwsEnv(cli), ...more }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: run.shell }), run.shell)
   const done = new Promise<Ran>((ok) => {
     let out = '', err = '', bad: Error | undefined; const end = (code: number | null, signal: string | null): void => ok({ code, signal, out, err, bad, ms: Date.now() - t0 })
     child.stdout!.setEncoding('utf8').on('data', (d: string) => { out += d }); child.stderr!.setEncoding('utf8').on('data', (d: string) => { err += d; onErr?.(err) })
@@ -39,10 +39,17 @@ export function runDws(cli: string, args: string[], timeoutMs: number, onErr?: (
 }
 /** 命令怎么结束的，写进日志。不抄它的正常输出，里面可能有口令。 */
 export const how = (cli: string, args: string[], r: Ran): string => `${cli} ${args.slice(0, Math.max(1, args.findIndex((a) => a.startsWith('-')))).join(' ')}，${r.ms}ms，${r.bad ? explain(r.bad) : `退出码 ${r.code}`}${r.signal ? `，信号 ${r.signal}` : ''}`
+export const DENIED = 'PAT_ORG_POLICY_DENIED'
+/** 钉钉要先授权时怎么说。dws 有个开关能不让它自己开授权网页（DINGTALK_DWS_AGENTCODE），没有用：1.0.74 发消息时会把网址丢掉，而且授权按那个代号分开记，换了代号去授权对不上。 */
+export const authSays = (code: string): string => (code === DENIED ? '公司的钉钉不让这样做' : '钉钉要你先授权')
 /** 它报错时说的：最后那一段 JSON。server 是钉钉给的错误代号，没有就是没走到钉钉那一步；retryable 没写就是空的，不去猜；until 是它说几点以前别再试；kind 是它给的分类。 */
 export function errorOf(r: Ran): { message: string; server: string; retryable?: boolean; until: number; kind: string } {
-  const at = r.err.lastIndexOf('\n{') + 1
-  try { const e = (JSON.parse(r.err.slice(at)) as { error?: { message?: string; server_error_code?: string; retryable?: unknown; retry_after_seconds?: unknown; next_retry_at?: string; reason?: string } }).error
+  const own = r.err.lastIndexOf('{\n  "error"'), at = own < 0 ? r.err.lastIndexOf('\n{') + 1 : own // 等批准时超时，它接在进度那一行后面，前面没有换行
+  if (r.code && !r.err.trim() && r.out.includes('"error"')) try { // 发消息这一类，出错的原因写在正常输出里，格式也不一样
+    const e = (JSON.parse(r.out) as { ok?: unknown; error?: { message?: string; subtype?: string; upstream_code?: unknown; retryable?: unknown } }).error; if (e?.message) return { message: e.message, server: typeof e.upstream_code === 'string' ? e.upstream_code : '', ...(typeof e.retryable === 'boolean' && { retryable: e.retryable }), until: 0, kind: e.subtype ?? '' }
+  } catch { /* 不是 JSON，照下面的来 */ }
+  try { const x = JSON.parse(r.err.slice(at)) as { code?: unknown; error?: unknown }; if (!x.error && typeof x.code === 'string' && x.code.startsWith('PAT_')) return { message: `${authSays(x.code)}（${x.code}）`, server: x.code, retryable: false, until: 0, kind: '' } // 缺授权时又是一种写法
+    const e = (x as { error?: { message?: string; server_error_code?: string; retryable?: unknown; retry_after_seconds?: unknown; next_retry_at?: string; reason?: string } }).error
     if (e?.message) return { message: e.message, server: e.server_error_code ?? '', ...(typeof e.retryable === 'boolean' && { retryable: e.retryable }), until: Math.max(Date.parse(e.next_retry_at ?? '') || 0, Number(e.retry_after_seconds) > 0 ? Date.now() + Number(e.retry_after_seconds) * 1000 : 0), kind: e.reason ?? '' } } catch { /* 不是 JSON，下面取最后一行 */ }
   return { message: r.bad?.message ?? (r.err.trim().split('\n').at(-1)?.slice(0, 200) || (r.signal ? '等太久了，没有回应' : `退出码 ${r.code}`)), server: '', until: 0, kind: '' }
 }

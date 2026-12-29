@@ -20,6 +20,8 @@ const CHATTER = ['嗯', '嗯嗯', '哦', '哦哦', '噢', '好', '好的', '好�
 const strip = (s: string): string => s.toLowerCase().replace(/\[[^\[\]\s]{1,6}\]/g, '').replace(/[\s\p{P}\p{S}\p{Extended_Pictographic}\u200d\ufe0f]+/gu, '')
 const FINISHED = /(?:[?？。!！]|谢谢|谢了|辛苦了?|多谢|就这些|就这样|没了|说完了|以上|吗|呢|怎么办|怎么弄|是什么|多少)$/
 const greet = new Set(GREETINGS.map(strip)), chat = new Set(CHATTER.map(strip)), greetLong = [...greet].filter((x) => x.length > 1).sort((a, b) => b.length - a.length)
+/** 只是招呼以外的客套：「好的」「收到」、一个表情。 */
+export const chatter = (t: string): boolean => { const s = strip(t); return !/\[(图片|文件|语音|视频|链接|卡片|名片|位置|聊天记录)/.test(t) && (!s || chat.has(s)) }
 type Box = { conversationId: string; senderKey: string; senderName: string; isGroup: boolean; items: Item[]; first: number; last: number; workAt: number }
 /** 交出去的一件事。text 是合起来的原话。 */
 export type Batch = { conversationId: string; isGroup: boolean; senderKey: string; senderName: string; text: string; ids: string[]; reason: string; waitedMs: number }

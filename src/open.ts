@@ -11,8 +11,11 @@ function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, ms: number, ke
   })
 }
 const SCREEN = ['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_CURRENT_DESKTOP', 'XDG_SESSION_TYPE']
+/** 让启动的程序不知道屏幕在哪，它就弹不出东西。 */
+export const NO_SCREEN: NodeJS.ProcessEnv = Object.fromEntries(SCREEN.map((k) => [k, undefined]))
 /** Orca 不把「屏幕在哪」传给插件，Linux 上没有它就打不开浏览器，所以问系统要。只取这几项，别的不看也不记。 */
-async function screen(log: Log): Promise<NodeJS.ProcessEnv> {
+export async function screen(log: Log): Promise<NodeJS.ProcessEnv> {
+  if (process.platform === 'darwin' || process.platform === 'win32') return {}
   const mine = Object.fromEntries(SCREEN.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))); if (mine.DISPLAY || mine.WAYLAND_DISPLAY) return mine
   const t0 = Date.now(), r = await run('systemctl', ['--user', 'show-environment'], process.env, 3000, true)
   const got = Object.fromEntries(r.out.split('\n').map((l) => l.match(/^(\w+)=([^\s$'"]+)$/)).filter((m) => m && SCREEN.includes(m[1]!)).map((m) => [m![1]!, m![2]!]))

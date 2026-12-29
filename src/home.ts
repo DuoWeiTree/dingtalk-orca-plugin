@@ -4,14 +4,14 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 
 export const HOME_ENV = 'DINGTALK_ORCA_HOME'
-export type Home = { root: string; config: string; data: string; logs: string; /** 上次启动的记录，用来说清为什么重启。 */ run: string; /** 最近的问题。 */ issues: string }
+export type Home = { root: string; config: string; data: string; logs: string; /** 上次启动的记录，用来说清为什么重启。 */ run: string; /** 最近的问题。 */ issues: string; /** bot 来查要用的地址和口令，每次启动换新，停了就删。 */ ask: string; /** 小技能的源文件。 */ skill: string }
 
 /** 注意：Orca 启动插件时只放行少数环境变量，这个变量在真 Orca 里传不进来，主要给测试用。 */
 export function homePaths(env: NodeJS.ProcessEnv = process.env): Home {
   const custom = env[HOME_ENV]?.trim()
   if (custom && !path.isAbsolute(custom)) throw new Error(`环境变量 ${HOME_ENV} 要写完整路径，现在是「${custom}」`)
   const root = custom || path.join(homedir(), '.dingtalk-orca')
-  return { root, config: path.join(root, 'config.json'), data: path.join(root, 'data'), logs: path.join(root, 'logs'), run: path.join(root, 'last-run.json'), issues: path.join(root, 'issues.json') }
+  return { root, config: path.join(root, 'config.json'), data: path.join(root, 'data'), logs: path.join(root, 'logs'), run: path.join(root, 'last-run.json'), issues: path.join(root, 'issues.json'), ask: path.join(root, 'ask.conf'), skill: path.join(root, 'skill') }
 }
 /** 建好目录，权限只给本人。返回做过的调整，给日志用。 */
 export function prepareHome(h: Home): string[] {

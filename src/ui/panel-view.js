@@ -1,10 +1,8 @@
 // 面板长什么样：给它现在的情况，返回网页代码。不碰页面，也不联网。
-import { ago, clock, forColleague, html, ICONS, lasted, left } from './common.js'
+import { ago, clock, forColleague, html, ICONS, lasted, left, modeOf, MODES, stopped } from './common.js'
 /** @import { BotRow, Login, Scan, State } from '../protocol' */
-/** 只在这一次打开里有用的：异常展开没有、哪一行展开着、哪一行在问要不要断开、账号菜单（ask 是在问要不要退出）。 @typedef {{ drawer: boolean; open: string; asking: string; busy: string; menu: '' | 'open' | 'ask' }} Ui */
+/** 只在这一次打开里有用的：异常展开没有、哪一行展开着、哪一行在问要不要断开、账号菜单（ask 是在问要不要退出）；modes 是切模式的轻面板开着，sure 是在问要不要开全自动，ack 是勾了没有，pick 是下拉框里选的 bot。 @typedef {{ modes: boolean; sure: boolean; ack: boolean; pick: string; drawer: boolean; open: string; asking: string; busy: string; menu: '' | 'open' | 'ask' }} Ui */
 const NONE = '还没有'
-/** 个人事件开着几个。 @param {State} s */
-const onOf = (s) => `${s.events.filter((e) => e.status === 'on').length}/${s.events.length}`
 /** @param {State} s @param {Ui} ui */
 export function panel(s, ui, now = Date.now()) {
   const v = s.view, r = v.at === 'connect' ? s.rows.find((x) => x.botId === v.botId) : undefined, c = r && s.scan?.botId === r.botId ? s.scan : null
@@ -14,7 +12,7 @@ export function panel(s, ui, now = Date.now()) {
 function login(l, now) {
   const c = l.step, at = c?.status ?? 'ENV', shared = '登录一次，本机 bot 共用'
   const page = (/** @type {string} */ key, /** @type {unknown} */ body) => html`${at !== 'SUCCESS' && html`<div class="sub-header" data-key="head"><button type="button" class="back-btn" data-act="login-close">${ICONS.back}<span>返回</span></button></div>`}<div class="center-stage view-enter" data-key="login-${key}"><div class="center-card">${body}</div></div>`
-  const again = (/** @type {string} */ text, icon = true) => html`<div class="action-row"><button type="button" class="btn btn-primary" data-act="login">${icon && ICONS.refresh}<span>${text}</span></button></div>`
+  const again = (/** @type {string} */ text, icon = true) => html`<div class="action-row"><button type="button" class="btn btn-primary" data-act="${c?.web ? 'login-web' : 'login'}">${icon && ICONS.refresh}<span>${text}</span></button></div>`
   if (at === 'ENV' || at === 'TOOL' || at === 'CODE') {
     const now = ['ENV', 'TOOL', 'CODE'].indexOf(at)
     return page('prep', html`<div class="brand-emblem">${ICONS.brand}</div><h1 class="stage-title">连接钉钉</h1><p class="stage-sub">${shared}</p>
@@ -32,9 +30,18 @@ function login(l, now) {
     <div class="meta-strip"><strong class="strong">${l.who.name}</strong>${l.who.org && html`<span class="meta-strip-sep"></span><span>${l.who.org}</span>`}</div><span class="scope-tag">本机所有 bot 均可使用</span>
     <div class="action-row"><button type="button" class="btn btn-primary" data-act="login-close">进入面板</button></div>`)
   if (at === 'OFFLINE') return page('offline', html`<div class="brand-emblem warn">${ICONS.wifiOff}</div><h1 class="stage-title">连不上网络</h1><p class="stage-sub">请检查这台电脑的网络连接</p>${again('重试')}`)
-  if (at === 'DENIED') return page('denied', html`<div class="brand-emblem danger">${ICONS.lock}</div><h1 class="stage-title">暂未开通权限</h1>
-    <p class="stage-sub">${c?.admin ? html`请找管理员 <strong class="strong">${c.admin}</strong> 开通后重试` : '请联系公司管理员开通'}</p>
-    <div class="action-row"><button type="button" class="btn btn-primary" data-act="login">重新检查</button><button type="button" class="btn btn-secondary" data-act="copy" data-text="请帮我在钉钉管理后台开通『CLI 数据访问权限』，谢谢！">${ICONS.copy}<span>复制申请话术</span></button></div>`)
+  const qrInstead = (kind = 'btn-ghost') => html`<button type="button" class="btn ${kind}" data-act="login">改用二维码</button>`, waiting = (/** @type {string} */ text) => html`<div class="meta-strip"><span class="spinner"></span><span>${text}</span></div>`, reopen = (/** @type {string} */ text) => html`<button type="button" class="btn btn-secondary" data-act="login-open">${ICONS.external}<span>${text}</span></button>`
+  if (at === 'DENIED' || at === 'LIMITED') return page('denied', html`<div class="brand-emblem danger small">${ICONS.lock}</div><h1 class="stage-title">钉钉没让登录</h1>
+    <blockquote class="quote"><span>钉钉说</span>${c?.message}</blockquote>
+    <p class="stage-sub wide"><span>可能选错了公司，或这家${at === 'LIMITED' ? '没有给你开通' : '还没开通'}${c?.admin && html`（管理员：<strong class="strong">${c.admin}</strong>）`}。</span></p>
+    <div class="action-row"><button type="button" class="btn btn-primary" data-act="login-web" data-tip="浏览器里可以重选公司，也能当场申请开通">在浏览器里登录</button><button type="button" class="btn btn-secondary" data-act="login">重新扫码</button></div>
+    <button type="button" class="quiet-action" data-act="copy" data-text="请帮我在钉钉管理后台开通『CLI 数据访问权限』，谢谢！">${ICONS.copy}<span>复制给管理员的话</span></button>`)
+  if (at === 'BROWSER') return page('web', html`<div class="brand-emblem">${ICONS.browser}</div><h1 class="stage-title">在浏览器里登录</h1><p class="stage-sub">登录时可以选公司</p>${waiting('等待浏览器完成确认…')}<div class="action-row">${reopen('重新打开')}${qrInstead()}</div>`)
+  if (at === 'UNOPENED') return page('unopened', html`<div class="brand-emblem warn">${ICONS.link}</div><h1 class="stage-title">浏览器没打开</h1><p class="stage-sub wide">复制网址，在这台电脑的浏览器里打开</p>
+    <div class="action-row"><button type="button" class="btn btn-primary" data-act="copy" data-text="${c?.link}">${ICONS.copy}<span>复制网址</span></button>${qrInstead('btn-secondary')}</div>`)
+  if (at === 'APPLY') return page('apply', html`<div class="brand-emblem warn">${ICONS.building}</div><h1 class="stage-title">这家公司还没开通</h1><p class="stage-sub wide">在浏览器里可以向管理员申请，也可以换一家公司</p>${waiting('等待浏览器操作…')}<div class="action-row">${reopen('回到浏览器')}${qrInstead()}</div>`)
+  if (at === 'APPROVING') return page('approving', html`<div class="brand-emblem warn">${ICONS.clock}</div><h1 class="stage-title">等管理员批准</h1><p class="stage-sub wide">批了会自动登录；不用干等，批了再来登录也行</p>${waiting('已发申请，等待审批…')}<div class="action-row"><button type="button" class="btn btn-ghost btn-sm" data-act="login-close">先取消</button></div>`)
+  if (at === 'UNAPPROVED') return page('unapproved', html`<div class="brand-emblem warn">${ICONS.clock}</div><h1 class="stage-title">管理员还没批</h1><p class="stage-sub">批了以后，再来登录一次</p><div class="action-row"><button type="button" class="btn btn-primary" data-act="login-web">重新登录</button>${qrInstead('btn-secondary')}</div>`)
   return page('failed', html`<div class="brand-emblem danger">${ICONS.alertLg}</div><h1 class="stage-title">没连上</h1><p class="stage-sub wide">${c?.message}</p>${again('重试')}`)
 }
 /** 顶上那一条：登录着的是谁。 @param {State} s @param {Ui} ui @param {unknown} issues */
@@ -46,9 +53,9 @@ function account(s, ui, issues) {
   return html`<header class="account-bar" data-key="account"><div class="avatar" data-tip="${w.name}${w.org && ` · ${w.org}`}">${[...w.name].at(-1)}<span class="avatar-dot"></span></div>
       <div class="account-info"><div class="account-line1"><span class="account-name">${w.name}</span><span class="account-org">${w.org}</span></div><span class="account-shared">本机共用</span></div>
       <div class="account-actions">${issues}<button type="button" class="icon-btn" data-act="menu" aria-label="账号管理" data-tip="账号管理">${ICONS.more}</button></div>
-      ${ui.menu && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot dot-ok"></span><span>本机共用 · 事件 ${onOf(s)}</span></div>
+      ${ui.menu && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot dot-ok"></span><span>本机共用 · ${MODES.find((m) => m[0] === modeOf(s).mode)?.[1]}</span></div>
         <button type="button" class="menu-item" data-act="login">${ICONS.switchUser}<span>换一个账号</span></button>
-        ${ui.menu === 'ask' ? html`<div class="menu-confirm"><span>确认退出？</span><div class="row-actions"><button type="button" class="btn btn-danger btn-xs" data-act="login-out" data-tip="这台电脑上的 bot 也不能再用钉钉">退出</button><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-v="open">取消</button></div></div>`
+        ${ui.menu === 'ask' ? html`<div class="menu-confirm" role="alert"><span>退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。</span><div class="row-actions"><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-v="open">取消</button><button type="button" class="btn btn-danger btn-xs" data-act="login-out">确认退出</button></div></div>`
           : html`<button type="button" class="menu-item danger" data-act="menu" data-v="ask">${ICONS.logout}<span>退出登录</span></button>`}</div>`}</header>`
 }
 /** @param {Scan} c @param {string} key @param {unknown} body */
@@ -128,10 +135,47 @@ function list(s, ui, now) {
     ${account(s, ui, open.length > 0 && html`<button type="button" class="issue-pill ${ui.drawer && 'open'}" data-act="drawer" data-tip="点开查看异常原因和处理方式">${ICONS.alert}<span class="tabular">${open.length}</span></button>`)}
     ${open.length > 0 && ui.drawer && html`<div class="issue-drawer-wrap open" data-key="drawer"><section class="issue-drawer" aria-label="异常详情"><div class="issue-drawer-head"><span>${open.length} 处需要关注</span><button type="button" class="icon-btn small" data-act="drawer" aria-label="关闭" data-tip="关闭">${ICONS.close}</button></div>
       ${open.map((i) => html`<div class="issue-item" data-key="${i.key}"><div class="issue-item-main"><div class="issue-item-title"><span class="dot ${i.level === 'danger' ? 'dot-danger' : 'dot-warn'}"></span><span>${i.source}</span></div><span class="issue-item-desc">${i.msg}</span></div>${act(i)}</div>`)}</section></div>`}
-    <div class="panel-scroll" data-key="list"><div class="panel-inner">
+    ${strip(s)}
+    <div class="panel-main" data-key="main"><div class="panel-scroll" data-key="list"><div class="panel-inner">
       <div class="section-head"><div class="section-head-left"><span class="section-title">本机 bot</span><span class="count-pill tabular">${count}</span><button class="help-chip" type="button" data-tip="这里只显示这台电脑上的 bot">i</button></div></div>
       <div class="bot-list">${s.rows.map((r) => row(s, r, ui, blocked, now))}</div>
-      ${!s.rows.length && html`<div class="empty">${s.checkedAt ? s.problems.some((p) => p.id === 'bots') ? '' : '还没有 bot' : html`<span class="spinner"></span>`}</div>`}</div></div>
-    <footer class="panel-footer" data-key="foot"><button type="button" class="footer-status" data-act="web" data-tab="events" data-tip="在浏览器查看个人事件开关"><span class="dot ${s.events.some((e) => e.on && e.status === 'failed') ? 'dot-danger' : s.events.some((e) => e.status === 'on') ? 'dot-ok' : 'dot-muted'}"></span><span class="tabular footer-events-long">个人事件 ${onOf(s)}</span><span class="tabular footer-events-short">事件 ${onOf(s)}</span></button>
+      ${!s.rows.length && html`<div class="empty">${s.checkedAt ? s.problems.some((p) => p.id === 'bots') ? '' : '还没有 bot' : html`<span class="spinner"></span>`}</div>`}</div></div>${ui.modes && modes(s, ui)}</div>
+    <footer class="panel-footer" data-key="foot">${capsule(s, ui)}
       <button type="button" class="footer-link" data-act="web"><span>更多设置</span>${ICONS.external}</button></footer>`
+}
+// ---------- 个人事件的三种模式 ----------
+/** 全自动开着时一直在的那一条。停了就如实说停了。 @param {State} s */
+function strip(s) {
+  const m = modeOf(s); if (m.mode !== 'auto' || (m.at !== 'auto' && m.at !== 'stop')) return ''
+  const stop = m.at === 'stop', name = html`<span class="auto-bot"> · ${m.name}</span>`
+  return html`<div class="auto-strip ${stop && 'is-danger'}" role="status" data-key="auto-${m.at}"><div class="auto-left" data-tip="${stop ? `${stopped(m)}${m.none ? '' : m.auth ? '，先只提醒你' : '，请换一个 bot 或回到默认'}` : `全自动运行中 · 由「${m.name}」代你处理`}"><span class="dot ${stop ? 'dot-danger' : 'dot-warn dot-pulse'}"></span><span class="auto-text">${stop ? '全自动已暂停' : '全自动运行中'}${name}</span></div>
+      ${stop ? html`<button type="button" class="btn btn-xs auto-btn" data-act="modes" data-v="open" data-tip="${m.none || m.auth ? '去查看原因与重试' : '换一个 bot 继续，或回到默认'}">处理</button>` : html`<button type="button" class="btn btn-xs auto-btn" data-act="mode" data-v="copilot" data-tip="点一下立即结束全自动，切回副驾驶">切回</button>`}</div>`
+}
+/** 底栏上的胶囊：现在是哪一种，点开能换。 @param {State} s @param {Ui} ui */
+function capsule(s, ui) {
+  const m = modeOf(s), auto = m.mode === 'auto', [cls, dot, long, short, tip] = m.at === 'choose' ? ['is-warn', 'dot-warn dot-pulse', '个人事件 · 待选 bot', '待选 bot', '已升级为三种模式，请选一个本机 bot 继续']
+    : m.at === 'stop' ? ['is-danger', 'dot-danger', m.none ? `全自动 · ${m.bad} 没开成` : m.auth ? `全自动已暂停${m.halt?.why === 'auth' ? ' · 要授权' : ''}` : `${auto ? '全自动已暂停' : '事件已暂停'} · 换 bot`, '已暂停', m.none || m.auth ? stopped(m) : `${stopped(m)}，点此换一个 bot 或回到默认`]
+      : (m.at === 'copilot' || m.at === 'auto') && m.failed ? ['is-danger', 'dot-danger', `${auto ? '全自动' : '副驾驶'} · ${m.failed} 没开成`, `${auto ? '全自动' : '副驾驶'}(${m.failed})`, `${auto ? '全自动' : '副驾驶'}运行中（${m.name}），有 ${m.failed} 项没开成`]
+        : m.at === 'auto' ? ['is-auto', 'dot-warn dot-pulse', `全自动 · ${m.name}`, '全自动', `全自动运行中（${m.name}），点此切换模式`]
+          : m.at === 'copilot' ? ['', 'dot-ok', `副驾驶 · ${m.name}`, '副驾驶', `副驾驶运行中（${m.name}），点此切换模式或换 bot`] : ['', 'dot-idle', '个人事件 · 默认', '默认', '点此切换个人事件模式（默认 / 副驾驶 / 全自动）']
+  return html`<button type="button" class="mode-trigger ${cls} ${ui.modes && 'open'}" id="modes" data-act="modes" aria-expanded="${String(ui.modes)}" aria-controls="mode-pop" ${!ui.modes && html`data-tip="${tip}"`}><span class="dot ${dot}"></span><span class="mode-label mode-long">${long}</span><span class="mode-label mode-short">${short}</span><span class="mode-arrow ${ui.modes && 'down'}">${ICONS.chevronUp}</span></button>`
+}
+/** @param {BotRow[]} bots @param {string} at */
+const options = (bots, at) => bots.map((r) => html`<option value="${r.botId}" ${r.botId === at && 'selected'}>${r.botName}</option>`)
+/** 向上展开的轻面板：标题和底行固定，中间能滚。 @param {State} s @param {Ui} ui */
+function modes(s, ui) {
+  const m = modeOf(s, ui.pick), on = m.at === 'copilot' || m.at === 'auto', no = m.at === 'login' || !m.bots.length, name = m.bots.find((r) => r.botId === m.pick)?.botName ?? ''
+  const pick = (/** @type {string} */ label, /** @type {BotRow[]} */ bots) => html`<select class="pop-select" data-in="pick" aria-label="${label}">${options(bots, m.pick)}</select>`
+  const failed = m.bad > 0 && (on ? m.failed : m.none ? m.bad : 0), more = failed ? html`<div class="pop-alert danger" data-key="failed"><span>有 ${failed} 项事件没开成（如另一程序在收或公司未开通）。</span><div class="pop-end">${m.none && html`<button type="button" class="btn btn-ghost btn-xs" data-act="mode" data-v="off">回到默认</button>`}<button type="button" class="btn btn-secondary btn-xs" data-act="web" data-tab="events"><span>去查看原因与重试</span>${ICONS.external}</button></div></div>` : ''
+  const extra = m.at === 'login' ? html`<div class="pop-alert warn" data-key="login"><span>请先登录钉钉</span><div class="pop-end"><button type="button" class="btn btn-primary btn-xs" data-act="login">扫码登录钉钉</button></div></div>`
+    : !m.bots.length ? html`<div class="pop-alert warn" data-key="none"><span>这台电脑还没有 bot，请先在 Orca 左侧新建一个，才能开启副驾驶或全自动。</span></div>`
+      : ui.sure ? html`<div class="pop-alert warn" role="alert" data-key="sure"><strong>确认开启「全自动」？</strong><span>「${name}」会以你的名义在钉钉里发消息、办事。</span><div class="pop-line"><span class="pop-label">交给</span>${pick('选择自动处理的 bot', m.bots)}</div>
+        <label class="pop-check"><input type="checkbox" data-in="ack"><span>我已知晓，确认由它代办</span></label><div class="pop-end"><button type="button" class="btn btn-ghost btn-xs" data-act="unsure">取消</button><button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="auto" data-bot="${m.pick}" ${!ui.ack && 'disabled'}>开启全自动</button></div></div>`
+        : m.at === 'choose' ? html`<div class="pop-alert warn" data-key="choose"><span>个人事件已升级，之前开着的 ${m.halt?.n} 项已先暂停。选个本机 bot 即可恢复：</span><div class="pop-line">${pick('选择本机 bot', m.bots)}<button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="copilot" data-bot="${m.pick}">继续</button></div></div>`
+          : m.auth ? html`<div class="pop-alert danger" data-key="auth"><span>${stopped(m)}，先只提醒你。</span><div class="pop-end"><button type="button" class="btn btn-ghost btn-xs" data-act="mode" data-v="off">回到默认</button><button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="auto" data-bot="${s.modeBot?.id ?? ''}">重试</button></div></div>`
+          : m.at === 'stop' && !m.none ? html`<div class="pop-alert danger" data-key="stop"><span>${stopped(m)}。</span>${m.others.length > 0 && html`<div class="pop-line">${pick('改选其他本机 bot', m.others)}<button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="${m.mode}" data-bot="${m.pick}">恢复</button></div>`}<div class="pop-end"><button type="button" class="btn btn-ghost btn-xs" data-act="mode" data-v="off">回到默认</button></div></div>`
+            : on || m.none ? html`<div class="pop-row" data-key="bot"><span class="pop-label">交给 bot</span><select class="pop-select" data-in="swap" aria-label="选择负责个人事件的本机 bot">${options(m.bots, s.modeBot?.id ?? '')}</select></div>${more}` : ''
+  return html`<div class="mode-pop" id="mode-pop" role="dialog" aria-label="个人事件模式" data-key="modes"><div class="mode-pop-head"><span class="mode-pop-title">个人事件模式</span><button type="button" class="icon-btn small" data-act="modes" aria-label="关闭" data-tip="关闭">${ICONS.close}</button></div>
+      <div class="mode-pop-scroll"><div class="mode-opts" role="radiogroup" aria-label="个人事件模式">${MODES.map(([id, title, scene, desc]) => { const cur = m.at !== 'choose' && m.mode === id && !(id === 'auto' && ui.sure), dis = id !== 'off' && no; return html`<button type="button" class="mode-opt ${cur && (id === 'auto' ? 'active-auto' : 'active')}" role="radio" aria-checked="${String(cur)}" data-act="${id === 'auto' ? 'sure' : 'mode'}" data-v="${id}" data-bot="${id === 'off' ? '' : m.pick}" ${dis && 'disabled'}><span class="mode-opt-main"><span class="mode-opt-name"><span>${title}</span><span class="mode-opt-scene">${scene}</span></span><span class="mode-opt-desc">${desc}</span></span>${cur && html`<span class="mode-opt-mark">${ICONS.check}</span>`}</button>` })}</div>${extra}</div>
+      <div class="pop-foot"><span class="pop-foot-hint">详细事件状态在网页查看</span><button type="button" class="btn btn-ghost btn-xs" data-act="web" data-tab="events"><span>展开详情</span>${ICONS.external}</button></div></div>`
 }

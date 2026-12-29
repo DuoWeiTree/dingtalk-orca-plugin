@@ -3,10 +3,10 @@ import { assert } from 'orca/testing'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Login, State } from '../src/protocol'
-import { readFailure, readLink } from '../src/login'
+import { readFailure, readLink, readPage, readPlace, readWebFailure } from '../src/login'
 import { B, box, quiet, test, until } from './box'
-import { CODE, fakeDws, fakeMirror, ME, OTHER, type Plan } from './dws'
-import { answer, CLIENT } from './help'
+import { BACK, CODE, fakeDws, fakeMirror, ME, OTHER, PAGE, type Plan } from './dws'
+import { BROWSER, CLIENT, OPENED, answer } from './help'
 const HOME = process.env.HOME!, PLACE = path.join(HOME, '.local/bin/dws')
 async function pc(plan: Plan = {}, options: object = {}, bindings: object[] = []) {
   const d = fakeDws(plan), b = await box({ bindings, options: { dwsCli: d.cli, ...options } })
@@ -29,9 +29,27 @@ test('能换一个码；能返回，返回后不再自己跳回来；钉钉技�
   assert.equal((await b.state()).view.at, 'list'); assert.equal(b.dws.did('auth login').length, 2); const own = path.join(HOME, '.claude/skills/dingtalk-mine'); mkdirSync(own, { recursive: true }); b.dws.set({ next: 'ok' }); await b.ask('login.start'); await b.at('SUCCESS'); assert.match(b.logs(), /登录取消了：换一个码，等了 \d+ 秒，停在 WAITING[\s\S]*登录取消了：点了返回/); assert.deepEqual(b.dws.did('skill'), []); rmSync(own, { recursive: true })
 })
 test('没登成：没开通（有没有管理员名字）、码过期、没网、手机上不同意，各说各的', async () => {
-  const no = '您暂无 CLI 数据访问权限，请联系管理员开启', b = await pc({ next: no, banner: '⚠️  您暂无 CLI 数据访问权限\n\n   组织主管理员：张三、李四\n   请联系组织主管理员开启后重新登录。\n' }); await b.ask('login.start'); assert.equal((await b.at('DENIED')).login.step!.admin, '张三、李四')
-  for (const [next, x] of [[no, 'DENIED'], ['设备授权码已过期（900 秒），请重试', 'EXPIRED'], ['down', 'OFFLINE'], ['用户拒绝了授权请求', 'ERROR'], ['换取 token 失败: MCP token exchange failed: X - 某个原因', 'ERROR']] as const) { b.dws.set({ next, banner: '' }); await b.ask('login.close'); await b.ask('login.start'); const l = (await b.at(x)).login.step!; assert.equal(l.admin, ''); assert.equal(!!l.qr, x === 'EXPIRED'); if (x === 'ERROR') assert.match(l.message, /没有同意|某个原因/) }
+  const no = '您暂无 CLI 数据访问权限，请联系管理员开启', b = await pc({ next: no, banner: '⚠️  您暂无 CLI 数据访问权限\n\n   组织主管理员：张三、李四\n   请联系组织主管理员开启后重新登录。\n' }); await b.ask('login.start'); const d = (await b.at('DENIED')).login.step!; assert.deepEqual([d.admin, d.message], ['张三、李四', no]); assert.match(b.logs(), /扫码以后的原话：.*您暂无 CLI 数据访问权限.*组织主管理员：（名字写在面板上）/); assert.match(b.logs(), /dws 没说授权到了哪家公司/); assert.ok(!b.logs().includes('张三'))
+  for (const [next, x] of [[no, 'DENIED'], ['该组织尚未开启CLI数据访问权限', 'LIMITED'], ['设备授权码已过期（900 秒），请重试', 'EXPIRED'], ['down', 'OFFLINE'], ['用户拒绝了授权请求', 'ERROR'], ['换取 token 失败: MCP token exchange failed: X - 某个原因', 'ERROR']] as const) { b.dws.set({ next, banner: '' }); await b.ask('login.close'); await b.ask('login.start'); const l = (await b.at(x)).login.step!; assert.equal(l.admin, ''); assert.equal(!!l.qr, x === 'EXPIRED'); if (x === 'ERROR') assert.match(l.message, /没有同意|某个原因/) }
   assert.match(b.logs(), /归为 OFFLINE，它说：.*no such host/); assert.deepEqual(b.dws.did('skill'), []); assert.equal(readLink('没有地址'), null); assert.equal(readFailure('x', '').status, 'ERROR')
+})
+test('在浏览器里登录：打开网址，公司没开通就等申请，申请了等批准，批了自动登录；一直不出二维码', async () => {
+  const b = await pc({ next: 'wait' }); await b.ask('login.start', { web: true }); const u = (await b.is('网址有了', (l) => l.step && ['BROWSER', 'UNOPENED'].includes(l.step.status))).login.step!; assert.deepEqual([u.web, u.qr], [true, null])
+  b.dws.set({ next: 'apply' }); await b.at('APPLY'); await b.ask('login.open'); assert.deepEqual(readFileSync(OPENED, 'utf8').trim().split('\n').slice(-2).map((l) => l.split(' ')[1]), [PAGE, BACK]); b.dws.set({ next: 'approving' }); await b.at('APPROVING'); b.dws.set({ next: 'apply' }); await b.at('APPLY'); b.dws.set({ next: 'approving' }); await b.at('APPROVING'); b.dws.set({ next: 'ok' }); const s = await b.at('SUCCESS')
+  assert.equal(s.login.who!.org, '假公司'); assert.deepEqual(b.dws.did('auth login'), ['auth login --no-browser | direct,zh']); assert.match(b.logs(), /浏览器登录：已经申请，等管理员批准[\s\S]*登录成功：.*授权到的公司：假公司/); clean(b)
+})
+test('浏览器登录没成：没给这个人、没批、没人登录、点了取消、没网，各说各的；能改回二维码', async () => {
+  const b = await pc({ next: 'wait' }); const go = async (first: string, next: string, x: string) => { b.dws.set({ next: first }); await b.ask('login.start', { web: true }); await b.is('等着', (l) => l.step && (first === 'wait' ? ['BROWSER', 'UNOPENED'] : [first.toUpperCase()]).includes(l.step.status)); b.dws.set({ next }); return (await b.at(x)).login.step! }
+  assert.equal((await go('wait', '该组织尚未开启CLI数据访问权限', 'LIMITED')).message, '该组织尚未开启CLI数据访问权限'); assert.equal((await go('approving', 'context deadline exceeded', 'UNAPPROVED')).web, true); assert.match(b.logs(), /归为 UNAPPROVED，它说：dingtalk login failed: context deadline exceeded。扫码以后的原话：⏳ 等待管理员审批中\n/)
+  assert.equal((await go('apply', 'context deadline exceeded', 'ERROR')).message, '操作超时，请重新登录'); assert.equal((await go('wait', '授权超时（5分钟），请重试', 'ERROR')).message, '授权超时（5分钟），请重试'); assert.equal((await go('wait', '回调中未收到授权码', 'ERROR')).message, '浏览器里没有同意登录')
+  b.dws.set({ next: 'down' }); await b.ask('login.start', { web: true }); assert.equal((await b.at('OFFLINE')).login.step!.web, true); b.dws.set({ next: 'approving' }); await b.ask('login.start', { web: true }); await b.at('APPROVING'); b.dws.set({ next: 'wait' }); await b.ask('login.start', {}); const s = await b.at('WAITING'); assert.deepEqual([s.login.step!.web, s.login.step!.link], [false, '']); assert.match(b.logs(), /登录取消了：改用二维码，等了 .*停在 APPROVING/); clean(b)
+})
+test('浏览器打不开：给网址让人复制；人自己打开登录了，照样成', async () => {
+  const b = await pc({ next: 'wait' }), fail = path.join(BROWSER, 'fail'); writeFileSync(fail, ''); try { await b.ask('login.start', { web: true }); assert.equal((await b.at('UNOPENED')).login.step!.link, PAGE); b.dws.set({ next: 'ok' }); assert.equal((await b.at('SUCCESS')).login.step!.link, '') } finally { rmSync(fail, { force: true }) }
+})
+test('浏览器登录的输出怎么认：最后说的算；网址和跳回来的地址', async () => {
+  assert.deepEqual(readPage(`x\n  ${PAGE}\n`), { url: PAGE, back: BACK }); assert.equal(readPage('没有'), null); const a = '\n⏳ 该组织尚未开启CLI数据访问权限，请在浏览器中提交授权申请...\n'
+  assert.deepEqual([readPlace('等'), readPlace(a), readPlace(a + '\r⏳ 等待管理员审批中 (5s/600s)'), readPlace(a + '\r⏳ 等待管理员审批中 (5s/600s)   \r⏳ 等待提交申请中 (10s/600s)')], ['BROWSER', 'APPLY', 'APPROVING', 'APPLY']); assert.equal(readWebFailure('dingtalk login failed: context deadline exceeded', '还没有网址').status, 'OFFLINE')
 })
 test('换账号：新的成了才退旧的，而且只退那一个；中途放弃、扫的还是同一个人，都不退', async () => {
   const b = await pc({ in: [ME], login: OTHER }); await b.is('认出来', (l) => l.who); await b.ask('login.start'); await b.at('WAITING'); assert.equal((await b.state()).login.who!.name, '小测'); await b.ask('login.close'); await quiet(150); assert.deepEqual([b.dws.inside(), b.dws.did('auth logout')], [['小测'], []])

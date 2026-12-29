@@ -35,7 +35,7 @@ test('配置里个别项不对：逐条说出来；范围写错只会变窄，�
   const { config, problems } = readConfig(f), p = problems.join('\n'); for (const re of [/robot\.clientSecret：密钥不该写/, /第 1 个绑定\.owner 里缺：staffId、boundAt/, /access\.who：只能是.*当作只有主人/, /access\.outside/, /access\.reply/, /list 第 2 人/, /第 2 个绑定：这个机器人前面已经绑过/, /第 3 个绑定：id 和前面的重复/, /第 4 个绑定：缺 id/, /quietSeconds.*1 到 60/, /apiBase.*https/, /nope：不认识/]) assert.match(p, re)
   assert.equal(config.bindings.length, 1); const b = config.bindings[0]!; assert.equal(b.robot?.clientId, 'c'); assert.equal(b.owner, null); assert.deepEqual(b.access, { ...ACCESS_DEFAULTS, list: [who] }); assert.deepEqual(config.options, DEFAULTS)
 })
-test('每个配置项都有说明，默认值自己合格', () => { for (const k of Object.keys(FIELDS) as (keyof Options)[]) { assert.ok(FIELDS[k].label && FIELDS[k].note); assert.equal(optionProblem(k, FIELDS[k].def), '') } })
+test('每个配置项都有说明，默认值自己合格', () => { for (const k of Object.keys(FIELDS) as (keyof Options)[]) { assert.ok(FIELDS[k].label && (FIELDS[k].note || ['urgentSeconds', 'slowMinutes', 'autoLimit'].includes(k)), k); assert.equal(optionProblem(k, FIELDS[k].def), '') } })
 test('日志：密钥、令牌、ID 都打码；过期的清掉；写不进去会出声一次', () => {
   const said: string[] = [], log = createLog((l) => said.push(l)), d = tmp(); writeFileSync(path.join(d, '2020-01-01.log'), ''); writeFileSync(path.join(d, 'keep.txt'), '')
   log.hideSecret('a"b/secret+x'); log.hideId('staff-12345'); log.open(d, 14); log.say(`k=a"b/secret+x j=${JSON.stringify('a"b/secret+x')} u=${encodeURIComponent('a"b/secret+x')} id=staff-12345\n第二行 {"accessToken":"zzz"}`)

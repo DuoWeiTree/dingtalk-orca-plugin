@@ -43,6 +43,8 @@ export type LinkOptions = {
   onPaused(): void
   /** 主人的名字还是占位的那个。 */
   unnamed(name: string): boolean
+  /** 要往钉钉说这句话了。主人在收本人的事件时，好认出这是本机机器人说的。 */
+  saying(text: string): void
   /** Orca 刚打开时，标签页可能还没恢复好：这么久以内不急着说它不在了。测试里改短。 */
   settleMs?: number
 }
@@ -102,7 +104,7 @@ export function createLink(o: LinkOptions) {
   async function reply(to: To, text: string, what = '回答', no = ''): Promise<boolean> {
     const h = hooks[to.conv], t0 = Date.now()
     if (!h) { wrong(`${what}没发回钉钉：没有回复地址（插件重启过，或钉钉没给）`); return false }
-    const s = await sendReply({ ...h, atStaffId: to.group ? to.staffId : '' }, text, options.apiBase, log, (part, sent) => history.add({ dir: 'out', conv: to.conv, text: part, at: sent.at, start: sent.start, ...(sent.key && { key: sent.key }), ...(sent.id && { id: sent.id }) }))
+    o.saying(text); const s = await sendReply({ ...h, atStaffId: to.group ? to.staffId : '' }, text, options.apiBase, log, (part, sent) => history.add({ dir: 'out', conv: to.conv, text: part, at: sent.at, start: sent.start, ...(sent.key && { key: sent.key }), ...(sent.id && { id: sent.id }) }))
     if (!s.ok) { if (no) log.say(`${no}没发成`); wrong(`${what}没发回钉钉：${s.why}${s.unsure ? '。对方可能其实收到了，所以没有重发' : ''}`); return false }
     log.say(`${no}${what}发回钉钉了：${text.length} 字，${Date.now() - t0}ms`); return true
   }
