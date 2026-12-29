@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
 import type { Options } from './fields'
 import { explain, type Log } from './log'
+import { command, whole } from './shell'
 const WIN = process.platform === 'win32', NAMES = WIN ? ['dws.exe', 'dws.cmd'] : ['dws'], unzip = promisify(gunzip)
 const home = (): string => process.env.HOME || homedir()
 /** 官方安装脚本的默认位置。Orca 启动 bot 时会到这里找程序。 */
@@ -28,7 +29,7 @@ export function dwsEnv(cli: string): NodeJS.ProcessEnv {
 }
 /** 运行一条 dws 命令，等它结束。 */
 export function runDws(cli: string, args: string[], timeoutMs: number, onErr?: (all: string) => void, cwd?: string): { child: ChildProcess; done: Promise<Ran> } {
-  const t0 = Date.now(), child = spawn(cli, args, { cwd, env: dwsEnv(cli), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: /\.cmd$/i.test(cli) })
+  const t0 = Date.now(), run = command(cli, args), child = whole(spawn(run.file, run.args, { cwd, env: dwsEnv(cli), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: run.shell }), run.shell)
   const done = new Promise<Ran>((ok) => {
     let out = '', err = '', bad: Error | undefined; const end = (code: number | null, signal: string | null): void => ok({ code, signal, out, err, bad, ms: Date.now() - t0 })
     child.stdout!.setEncoding('utf8').on('data', (d: string) => { out += d }); child.stderr!.setEncoding('utf8').on('data', (d: string) => { err += d; onErr?.(err) })

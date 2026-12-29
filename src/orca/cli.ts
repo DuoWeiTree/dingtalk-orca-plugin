@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import path from 'node:path'
 import { explain, type Log } from '../log'
+import { command } from '../shell'
 
 /** 找 Orca 的命令：配置里写了就用它，否则找 Orca 自己放的那份，再找 PATH。 */
 export function findOrca(custom: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | null {
@@ -25,7 +26,7 @@ export async function ask<T>(args: string[], what: string, o: AskOptions, pick: 
   // 不带外面终端的身份，免得用错发信人
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE' && !/^ORCA_(TERMINAL|PANE|TAB|WORKTREE|SESSION|AGENT)/.test(k)))
   const t0 = Date.now(), r = await new Promise<{ code: number | null; signal: string | null; out: string; err: string; bad?: Error }>((done) => {
-    const c = spawn(cli, [...args, '--environment', 'local', '--json'], { env, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: /\.cmd$/i.test(cli) })
+    const run = command(cli, [...args, '--environment', 'local', '--json']), c = spawn(run.file, run.args, { env, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: run.shell })
     let out = '', err = '', bad: Error | undefined
     c.stdout!.setEncoding('utf8').on('data', (d) => { out += d }); c.stderr!.setEncoding('utf8').on('data', (d) => { err += d })
     c.stdin?.on('error', (e) => { log.say(`${what}：正文没写进命令：${explain(e)}`) }).end(o.input)

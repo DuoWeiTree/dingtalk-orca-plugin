@@ -4,9 +4,12 @@ import { existsSync } from 'node:fs'
 import { dwsEnv, errorOf, type Ran } from './dws'
 import { explain, type Log } from './log'
 import type { Miss } from './retry'
+import { command, whole } from './shell'
 import type { Rec } from './store/inbox'
-/** up 连上了，down 断了、它自己在重连。 */
+/** up 连着，down 断了、它自己在重连。 */
 export type Link = 'up' | 'down'
+/** idle 也是连着：dws 安静满 60 秒就这么报，再来一条又变回 connected。 */
+const UP = new Set(['connected', 'idle'])
 /** 自己退出的原因。server：钉钉给的错误代号；net：没连上钉钉；login：登录用不了。其余见 retry.ts。 */
 export type Ended = Miss & { why: string; server: string; net: boolean; login: boolean; ms: number }
 /** dws 会留一个后台程序管连接，没人收了还要等 5 分钟才退，它会一直占着从 Orca 带来的端口和文件，Orca 重开时就用不了。所以先把多余的都关掉，再换成 dws（还是同一个进程）。Windows 不会这样带过去。 */
@@ -16,11 +19,11 @@ export type Listener = { stop(): Promise<void> }
 export function listen(o: { cli: string; args: string[]; log: Log; name: string; got(r: Rec): void; link(l: Link): void; ended(e: Ended): void }): Listener {
   const { log, name } = o, t0 = Date.now(), args = ['event', 'consume', ...o.args, '--flatten', '-f', 'ndjson'], tidy = process.platform !== 'win32' && existsSync(SHELL)
   if (!tidy && process.platform !== 'win32') log.say(`${name}：没有 ${SHELL}，关不掉从 Orca 带来的端口，直接开`)
-  const child = spawn(tidy ? SHELL : o.cli, tidy ? ['-c', CLEAN, o.cli, ...args] : args, { env: dwsEnv(o.cli), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: /\.cmd$/i.test(o.cli) })
+  const run = command(o.cli, args), child = whole(spawn(tidy ? SHELL : run.file, tidy ? ['-c', CLEAN, o.cli, ...args] : run.args, { env: dwsEnv(o.cli), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: !tidy && run.shell }), run.shell)
   let stopping = false, ready = false, now = '', rest = '', line = '', tail = '', bad: Error | undefined, count = 0, late = '', shut: () => void; const closed = new Promise<void>((r) => { shut = r })
   const kill = (): void => { child.kill() }, slow = setTimeout(() => { if (ready) return; late = `${READY_MS / 1000} 秒还没准备好`; log.say(`${name}：${late}，停掉它`); kill() }, READY_MS)
   /** 「准备好」只说明订阅成了，连没连上要看它另外报的状态。 */
-  const tell = (state: string): void => { const l: Link | '' = !ready ? '' : state === 'connected' ? 'up' : now ? 'down' : ''; if (!l || l === now || stopping) return; now = l; log.say(`${name}：${l === 'up' ? `连上了，${Date.now() - t0}ms` : `断了，dws 在重连（${state}）`}`); o.link(l) }
+  const tell = (state: string): void => { const l: Link | '' = !ready ? '' : UP.has(state) ? 'up' : now ? 'down' : ''; if (!l || l === now || stopping) return; now = l; log.say(`${name}：${l === 'up' ? `连上了，${Date.now() - t0}ms` : `断了，dws 在重连（${state}）`}`); o.link(l) }
   let state = ''
   child.stdin.on('error', (e) => { if (!stopping) log.say(`${name}：它的输入断了，${explain(e)}`) })
   child.stderr.setEncoding('utf8').on('data', (d: string) => {

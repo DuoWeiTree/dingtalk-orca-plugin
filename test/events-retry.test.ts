@@ -29,3 +29,7 @@ test('开机时没网：写连不上，一次也不去试；网通了自己都�
 test('自己退出过、连着退：隔得越来越久；断着的时候退出，不算没开成', async () => {
   const b = await pc(); await b.open('todo'); b.dws.feed({ say: 'reconnecting' }); await b.is('todo', 'opening'); b.dws.feed({ die: true }); await until('又开了', () => b.dws.creates(TODO) === 2); await b.is('todo', 'on'); b.dws.feed({ die: true }); const r = await b.is('todo', 'failed'); assert.equal(r.why, '连不上钉钉，会自动再试'); assert.match(b.logs(), /收着的时候退出了，30 秒后重新开，连续第 2 次/); assert.ok(!/没开成，第/.test(b.logs()))
 })
+test('安静久了 dws 报「空闲」：还是正常接收，不写最近问题；真断了才写', async () => {
+  const b = await pc(); await b.open('todo'); b.dws.feed({ say: 'idle' }); await quiet(800); assert.equal((await b.row('todo')).status, 'on'); assert.deepEqual((await b.state()).issues, []); assert.ok(!/断了，dws 在重连/.test(b.logs()))
+  b.dws.feed({ say: 'reconnecting' }); await b.is('todo', 'opening'); b.dws.feed({ say: 'idle' }); await b.is('todo', 'on')
+})
