@@ -60,6 +60,7 @@ function dig(v: unknown, names: string[]): string {
 export type Sender = { single: boolean | null; conv: string; senderId: string; sender: string; text: string; /** 是断开以后从聊天记录里补的。 */ filled: boolean }
 /** 交给 bot 的非聊天事件是哪一种。有人进会、会议结束不用说。 */
 const sortOf = (type: string): Sort | '' => (/^user_mail/.test(type) ? 'mail' : /^user_calendar/.test(type) ? 'calendar' : /^user_oa/.test(type) ? 'stamp' : /^user_todo/.test(type) ? 'todo' : /_(invited|started)$/.test(type) ? 'video' : '')
+const NAMES: Partial<Record<Sort, string>> = { mail: '邮件', calendar: '日历', stamp: '审批', todo: '待办', video: '会议' }
 /** 一条聊天。 */
 export type Msg = { id: string; at: number; conv: string; single: boolean | null; title: string; senderId: string; sender: string; text: string; me: boolean; quoted?: unknown; forwarded?: unknown; filled: boolean }
 export type Inbox = Awaited<ReturnType<typeof openInbox>>
@@ -83,6 +84,8 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
   const chore = (kind: Chore['kind'], id: string, arg = ''): void => { run('INSERT OR IGNORE INTO chores(kind,id,arg,next) VALUES(?,?,?,?)', kind, id, arg, Date.now()) }
   /** 别家来问过没有同一条。 */
   let twin: ((m: Msg) => string) | null = null
+  /** 这件事别家已经提醒过没有，是的话返回是哪家；没有就算这一家提醒的。 */
+  let already: ((what: string, at: number) => string) | null = null
   const pending = createPending(db, dir)
   /** 要不要交给 bot。空的就是只存；返回的是不交的原因。 */
   let judge: ((m: Sender) => string) | null = null
@@ -109,7 +112,7 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     else if (/^user_oa/.test(type)) put('approvals', object, at, { title: str(r.title), status: str(r.status), result: str(r.result), process_code: str(r.process_code), created: num(r.create_time) || null, finished: num(r.finish_time) || null })
     else if (/^user_todo/.test(type)) put('todos', object, at, { subject: str(r.subject), description: str(r.description), status: r.status_stage === undefined || r.status_stage === null ? null : num(r.status_stage), due: num(r.plan_finish_date) || null, creator_id: str(r.creator_id), executor_ids: Array.isArray(r.executor_ids) ? JSON.stringify(r.executor_ids) : null, deleted: type.endsWith('_delete') ? 1 : null })
     else put('meetings', object, at, { title: str(r.title), room_code: str(r.room_code), status: str(r.status), inviter: str(r.inviter_nick_name), invited: num(r.invite_time) || null, started: num(r.started_time) || null, ended: num(r.end_time) || null })
-    if (judge && !im) { const k = sortOf(type); if (k) pending.object(k, object) }
+    if (judge && !im) { const k = sortOf(type), w = k && already?.(`${type}:${object}:${hash(JSON.stringify([r.change_type, r.status, r.result, r.status_stage, r.subject, r.description, r.plan_finish_date]))}`, k === 'mail' ? 0 : at) /* 一封信只来一次，两家送到的时间差多少都是它 */; if (w) log.say(`${NAMES[k]}：同一件事${w}已经提醒了，存下，不再提醒`); else if (k) pending.object(k, object) }
     return true
   }
   const whole = <T>(job: () => T): T => { db.exec('BEGIN'); try { const r = job(); db.exec('COMMIT'); return r } catch (e) { db.exec('ROLLBACK'); throw e } }
@@ -120,6 +123,8 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     judge(f: ((m: Sender) => string) | null): void { judge = f },
     /** 存之前先问一声别家。 */
     twin(f: (m: Msg) => string): void { twin = f },
+    /** 交给 bot 之前先问一声别家：审批、日程这些，两家各来一次的只提醒一次。 */
+    already(f: (what: string, at: number) => string): void { already = f },
     /** 这一条我这里有没有：编号一样，或者都是私聊、人和内容一样、相差不到 1 秒。 */
     has(m: Msg): { gap: number } | null {
       const same = db.prepare('SELECT at FROM messages WHERE id=?').get(m.id) as { at: number } | undefined; if (same) return { gap: 0 }; if (!m.single || !m.text || !m.sender) return null
@@ -127,6 +132,11 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     },
     /** 别家收到同一条，说是 @ 了主人的。 */
     met(id: string): void { if (run('UPDATE messages SET at_me=1 WHERE id=? AND at_me=0', id)) pending.message(id, 'at', '', false, false) },
+    /** 以前会报「谁带着 AI 标记用主人的名义发了」，现在不报了。留下的收干净：排着没交的不再交，记着的不再用。 */
+    sweep(): void {
+      const n = pending.sweep(), a = this.get('alert'); let m = 0; try { m = num((JSON.parse(a || '{}') as Rec).n) } catch (e) { log.say(`以前记着的提醒数读不出来，照样清掉：${explain(e)}`) }
+      for (const k of ['alert', 'seen', 'began', 'audited']) this.set(k, ''); if (n || a) log.say(`清掉以前留下的「带 AI 标记」提醒：没交的 ${n} 条，面板上写着的 ${m} 条`)
+    },
     get: (k: string): string => (db.prepare('SELECT v FROM meta WHERE k=?').get(k) as { v: string } | undefined)?.v ?? '',
     set(k: string, v: string): void { if (v) run('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, v); else run('DELETE FROM meta WHERE k=?', k) },
     /** 主人自己在消息里的编号。核对过的才给，没认准就是空的。 */

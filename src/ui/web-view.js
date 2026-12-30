@@ -22,7 +22,7 @@ export function page(s, fields, ui, now = Date.now()) {
       <nav class="nav-list">${nav('connections', '机器人连接', ICONS.bot, linked)}${nav('events', '个人事件', ICONS.bell, mark, kind)}${nav('preferences', '其他设置', ICONS.webSliders)}${nav('issues', '最近问题', ICONS.webAlert, open, 'warn')}${nav('account', '账号与数据', ICONS.user, several(s) ? `${s.companies.length} 家` : '', s.companies.some((c) => c.expired) ? 'danger' : '')}</nav>
       <div class="rail-footer"><div class="rail-user">${face(s)}<div class="rail-user-info"><span class="rail-user-name">${s.login.who?.name ?? '钉钉登录'}</span><span class="rail-user-org">${s.login.who ? several(s) ? `已登 ${s.companies.length} 家 · 默认 ${s.login.who.org}` : s.login.who.org : s.login.checked ? NONE : ''}</span></div></div></div>
     </aside>
-    <main class="workspace"><div data-key="${ui.tab}">${ui.tab === 'events' ? events(s, ui, now) : ui.tab === 'preferences' ? preferences(s, fields, ui) : ui.tab === 'issues' ? problems(s, ui, now) : ui.tab === 'account' ? account(s, ui) : connections(s, ui, now)}</div></main>`
+    <main class="workspace"><div data-key="${ui.tab}">${ui.tab === 'events' ? events(s, ui, now) : ui.tab === 'preferences' ? preferences(s, fields, ui) : ui.tab === 'issues' ? problems(s, ui, now) : ui.tab === 'account' ? account(s, ui) : connections(s, ui, now)}</div>${s.version && html`<footer class="page-version" data-key="version">版本 ${s.version}</footer>`}</main>`
 }
 /** @param {string} title @param {string} sub @param {unknown} right */
 const head = (title, sub, right = '') => html`<header class="page-head"><div><h1 class="page-title">${title}</h1>${sub && html`<p class="page-sub">${sub}</p>`}</div>${right}</header>`

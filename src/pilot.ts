@@ -2,7 +2,7 @@
 // 副驾驶：都进同一个聊天，bot 只提醒主人，它回的话哪里都不发。
 // 全自动：一个会话一个聊天，免得把甲说的写给乙；bot 要回的话由 auto.ts 用主人的名义发，这里只管交和认。
 import { createHash } from 'node:crypto'
-import { createReplies, newReplyTag, readReply, risk, STALE, type SendResult, type Sent, type To } from './auto'
+import { createReplies, newReplyTag, readReply, risk, STALE, type SendResult, type To } from './auto'
 import { LIMIT_MINUTES, type Options } from './fields'
 import { chatter } from './filter/filter'
 import type { Trouble } from './issues'
@@ -10,21 +10,17 @@ import { explain, span, type Log } from './log'
 import type { Bot } from './orca/bots'
 import { chatGone, createDesk, isPaused } from './orca/desk'
 import { newsBody, newsSubject, placeOf, type Group, type How } from './orca/news'
-import { beijing, type Inbox, type Sender } from './store/inbox'
+import { type Inbox, type Sender } from './store/inbox'
 import type { Wait } from './store/pending'
 const MINUTE = 60000, HOUR = 60 * MINUTE
 /** 一直在说也最多等这么久；bot 还在忙上一封时，最多等它这么久。 */
 const LONGEST = MINUTE, BUSY = 5 * MINUTE
 /** 交了这么久没有回音就告诉主人；bot 不见了这么久才当它删了：刚开机时列表可能不全。 */
 const MUTE = 15 * MINUTE, GONE = 2 * MINUTE
-/** 隔这么久对一遍有没有谁用主人的名义发了东西；bot 刚看完一封，早一点对。 */
-const AUDIT = 10 * MINUTE, AUDIT_SOON = 20000
 /** Orca 刚打开时，标签页可能还没恢复好：这么久以内不急着说它不在了。 */
 const SETTLE = 30000, BACKOFF = [1, 5, 30]
 /** 断开期间来的，这么久以内的还照样回；再早的只提醒主人。 */
 const FRESH = 2 * HOUR
-/** 主人自己发出去的一条。ai：带着 AI 发送的标记。 */
-export type Own = { id: string; at: number; conv: string; title: string; senderId: string; ai: boolean }
 /** 晚几分钟就没用了的：私聊、@ 我的、审批、会议，和要马上告诉主人的话。 */
 const urgent = (w: Wait): boolean => ['dm', 'at', 'stamp', 'video', 'alert'].includes(w.kind)
 /** 哪些到时候交了，下一次什么时候再看。私聊和 @ 的按会话、审批和会议按种类，停一停就交；别的从第一件起攒够时间一起交。断开期间补来的合成一批。 */
@@ -45,12 +41,8 @@ export function createPilot(o: {
   bot: (id: string) => Bot | null | undefined
   /** 本机连着的机器人叫什么。 */
   robots: () => string[]
-  /** 主人自己在这段时间发出去的。 */
-  own: (from: number, to: number) => Promise<Own[]>
   /** 用主人的名义发一条。 */
   send: (to: To, text: string, key: string) => Promise<SendResult>
-  /** 按发送的编号查这条消息自己的编号，没查到就是空的。 */
-  sentId: (task: string) => Promise<string>
   /** 钉钉不让发的原因，空的就是能发。不能发的时候只提醒，和副驾驶一样。 */
   blocked: () => string
   changed: () => void; onPaused: () => void
@@ -58,11 +50,9 @@ export function createPilot(o: {
   gone: () => void
   /** 登录着几家时，这是哪一家，和 bot 用 dws 时要写的「公司:人」；只有一家就是空的。 */
   org: () => string; profile: () => string
-  /** 插件从别家的登录发出去的。 */
-  sentElsewhere: () => Sent[]
 }) {
   const log: Log = { ...o.log, say: (s) => o.log.say(`${mode === 'auto' ? '全自动' : '副驾驶'}：${s}`) }, began = Date.now()
-  let mode: Working = 'copilot', box: Inbox | null = null, id = '', name = '', timer: NodeJS.Timeout | undefined, poll: NodeJS.Timeout | undefined, flights: Flight[] = [], fails = 0, retry = 0, missing = 0, why = '', working: Promise<void> = Promise.resolve(), busy = false, auditTimer: NodeJS.Timeout | undefined, auditFails = 0, held = false, muted = false, waitedBot = ''
+  let mode: Working = 'copilot', box: Inbox | null = null, id = '', name = '', timer: NodeJS.Timeout | undefined, poll: NodeJS.Timeout | undefined, flights: Flight[] = [], fails = 0, retry = 0, missing = 0, why = '', working: Promise<void> = Promise.resolve(), busy = false, held = false, muted = false, waitedBot = ''
   let gave: number[] = [], said: { text: string; at: number }[] = []; const took = new Set<string>()
   const desk = createDesk({ log, cli: () => o.options().orcaCli, bot: () => ({ id, name: o.bot(id)?.name ?? name }) })
   /** 全自动里要让主人知道的一句：排进共用的那个聊天。 */
@@ -146,7 +136,7 @@ export function createPilot(o: {
       for (const f of [...flights]) {
         const a = r?.ok ? r.value.find((x) => x.requestId === f.requestId && !took.has(x.id)) : undefined, over = !a && !!f.tag && Date.now() - f.at > STALE; if (!a && !over) continue
         flights = flights.filter((x) => x !== f); keepFlights(b)
-        if (a) { took.add(a.id); if (a.chat) setChat(b, f.conv, a.chat); log.say(`bot 看完了，用了 ${span(Date.now() - f.at)}`); if (f.tag && f.to) answered(b, f, f.to, a.body); later(AUDIT_SOON) } // 副驾驶里它回的话只用来知道看完了，不发到任何地方
+        if (a) { took.add(a.id); if (a.chat) setChat(b, f.conv, a.chat); log.say(`bot 看完了，用了 ${span(Date.now() - f.at)}`); if (f.tag && f.to) answered(b, f, f.to, a.body) } // 副驾驶里它回的话只用来知道看完了，不发到任何地方
         else { log.say(`交给 bot 的信 ${f.requestId}，${span(STALE)}没有回音，不等了`); tell(`mute.${f.requestId}`, `${f.to?.who ?? ''}的消息交给 bot 以后，${STALE / MINUTE} 分钟没有回音，没有替你回`) }
         o.changed(); wake()
       }
@@ -161,42 +151,23 @@ export function createPilot(o: {
     if (stop) { log.say(`bot 写的回复没有发：${stop}`); tell(`stop.${f.requestId}`, `给${to.who}的回复没有发，因为${stop}`); return }
     replies.push(to, text, `orca-${createHash('sha256').update(f.requestId).digest('hex').slice(0, 24)}`)
   }
-  // ---------- 事后对一遍 ----------
-  const later = (ms: number): void => { clearTimeout(auditTimer); if (box && !held) { auditTimer = setTimeout(() => void audit(), ms); auditTimer.unref?.() } }
-  async function audit(): Promise<void> {
-    const b = box, now = Date.now(); if (!b || held) return; later(AUDIT); const from = Number(b.get('audited')) || now
-    try {
-      const all = await o.own(from - 3 * MINUTE, now); if (box !== b) return
-      const mine = await ours(b); if (box !== b) return; const known = [...list('seen'), ...all.filter((m) => m.ai && mine(m)).map((m) => m.id)], start = Number(b.get('began')) || from, odd = all.filter((m) => m.ai && m.at >= start - 1000 && !known.includes(m.id)); if (auditFails) log.say(`对一遍又能对了，之前连着 ${auditFails} 次没对成`); auditFails = 0
-      b.set('audited', String(now)); log.say(`对了一遍主人发出去的：${span(now - from)}里有 ${all.length} 条，带 AI 标记、不是插件发的 ${odd.length} 条`); if (!odd.length) return
-      b.set('seen', JSON.stringify([...known, ...odd.map((m) => m.id)].slice(-300))); b.set('alert', JSON.stringify({ at: now, n: odd.length + (alert()?.n ?? 0) }))
-      for (const m of odd) b.pending.alert(m.id, `${beijing(m.at).slice(11, 16)} 有一条带 AI 标记的消息，用你的名义发${m.title ? `到了「${m.title}」` : '出去了'}，不是插件发的`); o.changed(); wake()
-    } catch (e) { auditFails++; log.say(`对主人发出去的消息，没对成，10 分钟后再对：${explain(e)}`) }
-  }
-  /** 哪些是插件自己发的。先按编号认；编号没查到的，按会话和时间认，一条只抵一条。 */
-  async function ours(b: Inbox): Promise<(m: Own) => boolean> {
-    let l = replies.sent(b); for (const s of l.filter((x) => !x.id && x.task).slice(-20)) try { const id = await o.sentId(s.task); if (id) { l = l.map((x) => (x.key === s.key ? { ...x, id } : x)) } else log.say(`编号 ${s.key} 的回复，还查不到它在钉钉里的编号`) } catch (e) { log.say(`查回复 ${s.key} 在钉钉里的编号没成，先按时间认：${explain(e)}`) }
-    if (box === b && l.length) replies.keep(b, [...l, ...replies.sent(b).filter((x) => !l.some((y) => y.key === x.key))]); l = [...l, ...o.sentElsewhere()]; const ids = new Set(l.map((x) => x.id).filter(Boolean)), rest = l.filter((x) => !x.id)
-    return (m) => { if (ids.has(m.id)) return true; const i = rest.findIndex((x) => x.conv === m.conv && Math.abs(x.at - m.at) < 2 * MINUTE); if (i < 0) return false; rest.splice(i, 1); return true }
-  }
-  function alert(): { at: number; n: number } | null { try { const x = JSON.parse(box?.get('alert') || 'null') as { at: number; n: number } | null; return x && Date.now() - x.at < 24 * HOUR ? x : null } catch { return null } } // 自己写进去的，坏了就当没有
   const tick = setInterval(() => wake(), MINUTE / 2); tick.unref?.()
   return {
     /** 开始给这个 bot 交。上次没交完的接着交。 */
     start(b: Inbox, bot: { id: string; name: string }, me: string, how: Working): void {
-      mode = how; muted = false; box = b; ({ id, name } = bot); held = false; fails = retry = missing = 0; why = waitedBot = ''; b.set('name', me); b.pending.back(); b.judge(judge); if (!b.get('began')) b.set('began', String(Date.now())); if (!b.get('audited')) b.set('audited', String(Date.now()))
+      mode = how; muted = false; box = b; ({ id, name } = bot); held = false; fails = retry = missing = 0; why = waitedBot = ''; b.set('name', me); b.pending.back(); b.judge(judge)
       try { flights = JSON.parse(b.get('flights') || '[]') as Flight[] } catch (e) { flights = []; log.say(`上次交到哪读不出来：${explain(e)}`) }
-      const n = b.pending.all().length; later(AUDIT_SOON); log.say(`开始，交给「${name}」${n ? `，上次还有 ${n} 件没交` : ''}${flights.length ? `，有 ${flights.length} 封还在等它看完` : ''}`); if (mode === 'auto') replies.start(b); listen(); wake()
+      const n = b.pending.all().length; log.say(`开始，交给「${name}」${n ? `，上次还有 ${n} 件没交` : ''}${flights.length ? `，有 ${flights.length} 封还在等它看完` : ''}`); if (mode === 'auto') replies.start(b); listen(); wake()
     },
     /** 停下。sleep：插件要停了或者换账号，回来接着做。swap：换模式或者换 bot，没交的留给下一个，没回完的告诉主人；same 是 bot 没换，标签页留着用。off：不再监听了，都不要了。 */
     async stop(how: 'sleep' | 'swap' | 'off', same = false): Promise<void> {
-      const b = box; box = null; for (const t of [timer, poll, auditTimer]) clearTimeout(t); const open = flights.filter((f) => f.tag).map((f) => f.to!.who); flights = []; const unsent = replies.stop(how !== 'sleep'); if (!b) return; b.judge(null); await Promise.race([working, new Promise((r) => setTimeout(r, how === 'sleep' ? 1500 : 8000))])
-      if (how === 'sleep') return; const at = b.get('desk'), n = b.pending.all().length, left = [...new Set([...unsent, ...open])]; for (const k of ['chat', 'chats', 'flights', ...(same ? [] : ['desk']), ...(how === 'off' ? ['began', 'audited', 'alert', 'sent'] : [])]) b.set(k, '')
+      const b = box; box = null; for (const t of [timer, poll]) clearTimeout(t); const open = flights.filter((f) => f.tag).map((f) => f.to!.who); flights = []; const unsent = replies.stop(how !== 'sleep'); if (!b) return; b.judge(null); await Promise.race([working, new Promise((r) => setTimeout(r, how === 'sleep' ? 1500 : 8000))])
+      if (how === 'sleep') return; const at = b.get('desk'), n = b.pending.all().length, left = [...new Set([...unsent, ...open])]; for (const k of ['chat', 'chats', 'flights', ...(same ? [] : ['desk']), ...(how === 'off' ? ['sent'] : [])]) b.set(k, '')
       if (how === 'off') b.pending.clear(); else { b.pending.back(); if (left.length) b.pending.alert(`left.${Date.now()}`, `刚才停下全自动时，还没回完的有：${left.join('、')}`) }
       log.say(`停了${n ? `，还没交的 ${n} 件${how === 'off' ? '不交了' : '接着交'}` : ''}${left.length ? `，还没回完的 ${left.length} 处` : ''}`); if (at && !same) await desk.close(at)
     },
     /** 退出登录时先别交；接着收时再来。 */
-    hold(x: boolean): void { held = x; if (x) for (const t of [timer, poll, auditTimer]) clearTimeout(t); else { listen(); wake(); later(AUDIT_SOON); if (box && mode === 'auto') replies.start(box) } },
+    hold(x: boolean): void { held = x; if (x) for (const t of [timer, poll]) clearTimeout(t); else { listen(); wake(); if (box && mode === 'auto') replies.start(box) } },
     /** 点了「切回」：从这一刻起不再替主人发。 */
     quiet(x: boolean): void { muted = x },
     /** 来了新的，或者 bot 有变化。 */
@@ -204,10 +175,9 @@ export function createPilot(o: {
     /** 本机的机器人要往钉钉说这句话了：等下送回来时好认出来。 */
     robotSays(text: string): void { if (!box) return; const t = plain(text); if (t.length >= 12) said = [...said, { text: t.slice(0, 200), at: Date.now() }].slice(-100) },
     troubles(): Trouble[] {
-      if (!box) return []; const a = alert(), x = (key: string, badge: string, msg: string): Trouble => ({ key: `pilot.${key}`, source: mode === 'auto' ? '全自动' : '副驾驶', level: 'warning', badge, msg, act: '', botId: '', id: '' })
-      return [...(why ? [x('hand', '没交成', why)] : []), ...replies.troubles(), ...(flights.length && Date.now() - wait() > MUTE ? [x('mute', '没回音', `交给「${name}」的${mode === 'auto' ? '消息' : '提醒'}，${Math.round(MUTE / MINUTE)} 分钟还没有回音`)] : []), ...(a ? [x(`alert.${a.at}`, '请看一下', `有 ${a.n} 条带 AI 标记的消息用你的名义发出去了，不是插件发的`)] : [])]
+      if (!box) return []; const x = (key: string, badge: string, msg: string): Trouble => ({ key: `pilot.${key}`, source: mode === 'auto' ? '全自动' : '副驾驶', level: 'warning', badge, msg, act: '', botId: '', id: '' })
+      return [...(why ? [x('hand', '没交成', why)] : []), ...replies.troubles(), ...(flights.length && Date.now() - wait() > MUTE ? [x('mute', '没回音', `交给「${name}」的${mode === 'auto' ? '消息' : '提醒'}，${Math.round(MUTE / MINUTE)} 分钟还没有回音`)] : [])]
     },
-    sent: (): Sent[] => (box ? replies.sent(box) : []),
     end(): void { clearInterval(tick) }
   }
 }

@@ -94,10 +94,6 @@ test('旧的一份停得晚：上次启动的记录已经是新的一份写的�
 test('断开期间补来的也去重', async () => {
   const b = await two(), h = old('h1', '补来的同一条', { sender: '来信人丙' }); b.dws.set({ history: [{ ...h, singleChat: true }] }); b.dws.feed({ say: 'reconnecting' }); b.dws.feed({ say: 'connected' }); await until('补来了', () => b.sql('SELECT 1 FROM messages').length + b.sql('SELECT 1 FROM messages', TWO).length >= 1); await quiet(1200); assert.equal(b.sql('SELECT 1 FROM messages').length + b.sql('SELECT 1 FROM messages', TWO).length, 1); assert.equal(b.news().filter((x) => x.body.includes('补来的同一条')).length, 1);
 })
-test('事后对账：从别家的登录替主人发出去的，不当成别人发的；真是别人发的照样说', async () => {
-  const b = await two({}, 'auto'); b.dws.feed(say('o2o_all', '会议室在几楼'), TWO); const one = await until('信', () => b.news()[0]); answer(b.dir, one, `${TAG.exec(one.body)![0]}\n三楼`); const [x] = await until('回了', () => b.dws.sent().length && b.dws.sent()), at = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' '), m = (id: string) => ({ openMessageId: id, conv: 'conv-never-log', createTime: at, senderOpenDingTalkId: 'me-open', sender: '小测', messageAiSendFlag: 'true' })
-  b.dws.set({ own: [m(`m-task-${x!.key}`)] }); await b.stop(); await b.start(); for (const w of ['假公司', '第二公司']) await until(`${w}对过了`, () => new RegExp(`〔${w}〕[^\\n]*对了一遍主人发出去的：[^\\n]*有 1 条，带 AI 标记、不是插件发的 0 条`).test(b.logs()), 30000); b.dws.set({ own: [m('someone-else')] }); await b.stop(); await b.start(); await until('说了', async () => (await all(b)).some((s) => /带 AI 标记的消息用你的名义发出去了/.test(s)), 30000)
-})
 // ---------- 监听直接开原生程序 ----------
 test('npm 装的 dws：监听直接开包里的原生程序；包不对、里面没有的照旧用原来的，都说一句；开不了的以后也用原来的', async () => {
   const { chmodSync, mkdirSync, symlinkSync } = await import('node:fs'), { nativeDws, unfitNative } = await import('../src/dws'), { tmp } = await import('./help'), said: string[] = [], log = { say: (s: string) => said.push(s), hideId: () => {}, hideSecret: () => {} } as never, sh = (f: string, s = '#!/bin/sh\n'): string => { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, s); chmodSync(f, 0o755); return f }

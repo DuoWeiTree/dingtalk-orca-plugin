@@ -1,4 +1,4 @@
-// 全自动，不顺的时候：没得到回应、切回、bot 暂停、换 bot、事后对一遍。
+// 全自动，不顺的时候：没得到回应、切回、bot 暂停、换 bot。
 import { assert } from 'orca/testing'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -26,10 +26,6 @@ test('正交着的时候切回：不发，原话再交给副驾驶提醒一遍�
 test('bot 暂停、被删：如实说停了，不再发；换一个接着来，没交的不丢', async () => {
   const b = await auto(); bots(b.dir, [{ id: 'b1', name: '小甲', paused: true }, { id: 'b2', name: '小乙', paused: false }]); await b.ask('check.run'); const s = await until('说停了', async () => { const x = await b.state(); return x.halt && x }); assert.deepEqual([s.halt!.why, s.halt!.mode, s.overall.text, s.overall.tone], ['paused', 'auto', '钉钉：全自动已暂停', 'danger'])
   b.dws.feed(say('o2o_all', '停着的时候来的')); await until('先攒着', () => b.sql('SELECT * FROM pending').length === 1); assert.equal((await b.mode('auto', 'b2') as { message: string }).message, '已改由「小乙」继续'); const one = await until('交给小乙', () => b.news().find((x) => x.to === 'bot:b2')); assert.match(one.body, /停着的时候来的/); assert.equal((await b.state()).halt, null)
-})
-test('插件自己发的不当成别人发的；别人带 AI 标记发的照样说', async () => {
-  const b = await auto(); b.dws.feed(say('o2o_all', '会议室在几楼')); const one = await news(b, 1); answer(b.dir, one, back(one.body, '三楼')); const [x] = await until('回了', () => b.dws.sent().length && b.dws.sent()); const at = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' '), m = (id: string) => ({ openMessageId: id, conv: 'conv-never-log', createTime: at, senderOpenDingTalkId: 'me-open', sender: '小测', messageAiSendFlag: 'true' })
-  b.dws.set({ own: [m(`m-task-${x!.key}`), m('someone-else')] }); await b.stop(); await b.start(); await issue(b, /有 1 条带 AI 标记的消息用你的名义发出去了/)
 })
 const pages = (): number => (existsSync(OPENED) ? readFileSync(OPENED, 'utf8').split('\n').filter((l) => /^\S+ https:\/\/login\.dingtalk\.com\/pat/.test(l)).length : 0)
 test('钉钉要先授权：发一次就停下，只提醒，不弹网页；点重试才打开网页；授权好了才接着发；重开还记得', async () => {

@@ -45,6 +45,8 @@ function login(l, now, redo) {
   if (at === 'UNAPPROVED') return page('unapproved', html`<div class="brand-emblem warn">${ICONS.clock}</div><h1 class="stage-title">管理员还没批</h1><p class="stage-sub">批了以后，再来登录一次</p><div class="action-row"><button type="button" class="btn btn-primary" data-act="login-web">重新登录</button>${qrInstead('btn-secondary')}</div>`)
   return page('failed', html`<div class="brand-emblem danger">${ICONS.alertLg}</div><h1 class="stage-title">没连上</h1><p class="stage-sub wide">${c?.message}</p>${again('重试')}`)
 }
+/** 「…」菜单最下面那行。 @param {State} s */
+const versionOf = (s) => s.version && html`<div class="menu-version">版本 ${s.version}</div>`
 /** 顶上那一条：登录着的是谁。 @param {State} s @param {Ui} ui @param {unknown} issues */
 function account(s, ui, issues) {
   if (several(s)) return companies(s, ui, issues)
@@ -58,7 +60,7 @@ function account(s, ui, issues) {
       ${ui.menu && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot dot-ok"></span><span>本机共用 · ${MODES.find((m) => m[0] === modeOf(s).mode)?.[1]}</span></div>
         <button type="button" class="menu-item" data-act="login">${ICONS.plus}<span>登录另一家公司</span></button>
         ${ui.menu === 'ask' ? html`<div class="menu-confirm" role="alert"><span>${leaveAsk(s, '')}</span><div class="row-actions"><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-v="open">取消</button><button type="button" class="btn btn-danger btn-xs" data-act="login-out">确认退出</button></div></div>`
-          : html`<button type="button" class="menu-item danger" data-act="menu" data-v="ask">${ICONS.logout}<span>退出登录</span></button>`}</div>`}</header>`
+          : html`<button type="button" class="menu-item danger" data-act="menu" data-v="ask">${ICONS.logout}<span>退出登录</span></button>`}${versionOf(s)}</div>`}</header>`
 }
 /** 登录着几家：一家一行，哪家默认、哪家停了，不用点开就看得到。 @param {State} s @param {Ui} ui @param {unknown} issues */
 const companies = (s, ui, issues) => html`<section class="org-stack" aria-label="已登录的钉钉公司" data-key="account">
@@ -76,7 +78,7 @@ function company(s, c, ui) {
     ${open && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot ${dot}"></span><span>${c.name} · ${c.org}</span></div>
       ${!c.current && html`<button type="button" class="menu-item" data-act="prefer" data-id="${c.key}">${ICONS.star}<span>设为默认</span></button>`}
       ${ui.menu === 'ask' ? html`<div class="menu-confirm" role="alert"><span>${leaveAsk(s, c.key)}</span><div class="row-actions"><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-id="${c.key}" data-v="open">取消</button><button type="button" class="btn btn-danger btn-xs" data-act="login-out" data-id="${c.key}">确认退出</button></div></div>`
-        : html`<button type="button" class="menu-item danger" data-act="menu" data-id="${c.key}" data-v="ask">${ICONS.logout}<span>只退出这家</span></button>`}</div>`}</div>`
+        : html`<button type="button" class="menu-item danger" data-act="menu" data-id="${c.key}" data-v="ask">${ICONS.logout}<span>只退出这家</span></button>`}${versionOf(s)}</div>`}</div>`
 }
 /** @param {Scan} c @param {string} key @param {unknown} body */
 const stage = (c, key, body) => html`

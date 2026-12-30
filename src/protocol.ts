@@ -45,7 +45,7 @@ export type State = {
   events: EventRow[]; /** 个人事件是哪一种模式，交给哪个 bot。 */ mode: Mode; modeBot: { id: string; name: string } | null; /** 最近一次选的 bot。 */ modeLast: string; /** 该监听却停着的原因。 */ halt: Halt | null; /** 个人事件存在哪，没存过就是空的。 */ personal: string
   /** 有凭据、但没交给任何 bot 的机器人（旧版可以只存凭据）。 */
   spare: { id: string; robotName: string }[]
-  options: Options; root: string
+  options: Options; root: string; /** 插件是哪一版，没读到就是空的。 */ version: string
 }
 export type Done = { ok: boolean; message: string }
 /** 浏览器没打开时，url 给面板，改用 Orca 自带的办法打开。 */

@@ -185,6 +185,7 @@ a { color: inherit; text-decoration: none; }
   max-width: 960px;
   width: 100%;
 }
+.page-version { margin-top: 28px; font-size: 11px; color: var(--text-muted); }
 
 .page-head {
   display: flex;

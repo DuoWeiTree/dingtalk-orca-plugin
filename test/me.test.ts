@@ -5,7 +5,7 @@ import { ME, MY, type Plan } from './dws'
 import { FAST, news, old, pc, say, silent, sql, test } from './events-box'
 import { answer } from './help'
 const TAG = /\[\[DINGTALK-REPLY-\w+\]\]/, ROBOT = 'robot-never-log', now = (): string => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' ')
-const my = (text: string, x = {}) => say('o2o_all', text, { sender: ME.user_name, sender_open_dingtalk_id: MY, ...x }), robot = (id: string) => ({ openMessageId: id, senderOpenDingTalkId: ROBOT, sender: '群里的机器人', senderType: 'robot', sendType: 'robot', createTime: now(), messageAiSendFlag: 'DWS' })
+const my = (text: string, x = {}) => say('o2o_all', text, { sender: ME.user_name, sender_open_dingtalk_id: MY, ...x })
 type Box = Awaited<ReturnType<typeof pc>>
 const meta = (b: Box, k: string): unknown => b.sql(`SELECT v FROM meta WHERE k='${k}'`)[0]?.v, known = (b: Box) => until('认准了', () => meta(b, 'me') === MY && meta(b, 'me.ok') === '1'), clean = (b: Box): void => { for (const w of [MY, ROBOT, 'mobile-never-log', ME.user_id]) assert.ok(!b.logs().includes(w), w) }
 const auto = async (plan: Plan = {}): Promise<Box> => { const b = await pc(plan, FAST, 'auto'); await b.open('dm', 'group'); return b }, halt = async (b: Box) => (await b.state()).halt?.why
@@ -14,14 +14,13 @@ test('一登录就问钉钉「我是谁」；主人自己发的单聊、群消�
   const b = await pc({}, FAST); await b.open('dm', 'group'); await known(b); b.dws.feed(my('我自己发出去的')); b.dws.feed({ ...my('我在群里说的'), type: 'user_im_message_receive_group_all' }); b.dws.feed(say('o2o_all', '同名同事发的', { sender: ME.user_name, sender_open_dingtalk_id: 'open-same', conversation_id: 'c-same' }))
   const one = await news(b, 1); assert.match(one.body, /同名同事发的/); await quiet(1500); assert.equal(b.news().length, 1); assert.ok(!b.news().some((x) => /我自己发出去的|我在群里说的/.test(x.body))); assert.equal(b.logs().split('不交给 bot：主人自己发的').length, 5); assert.equal(b.dws.did('contact user get-by-open').length, 0); clean(b); silent(b)
 })
-test('旧库里存成了群机器人的编号：升级后自己改过来；机器人的话照交，主人的不交；对一遍不再把机器人发的算成主人的', async () => {
+test('旧库里存成了群机器人的编号：升级后自己改过来；机器人的话照交，主人的不交', async () => {
   const b = await pc({}, FAST); await b.stop(); sql(`DELETE FROM meta WHERE k IN ('me','me.ok'); INSERT INTO meta(k,v) VALUES('me','${ROBOT}')`)
-  b.dws.set({ own: [robot('r1'), robot('r2'), { openMessageId: 'o1', senderOpenDingTalkId: MY, createTime: now(), title: '李四', messageAiSendFlag: 'DWS' }] }); await b.start(); await known(b); assert.match(b.logs(), /存着的主人编号不对，已经换掉/); await b.open('dm', 'at')
-  b.dws.feed(my('我自己发出去的')); b.dws.feed(say('at', '机器人在群里说的', { sender: '群里的机器人', sender_open_dingtalk_id: ROBOT })); const one = await until('机器人说的交了', () => b.news().find((x) => /机器人在群里说的/.test(x.body)), 20000); answer(b.dir, one, '好了')
-  await until('只说主人那一条', async () => (await b.state()).issues.some((i) => /有 1 条带 AI 标记的消息用你的名义发出去了/.test(i.msg)), 40000); assert.match(b.logs(), /回来 3 条，有 2 条是别人或机器人发的，不算/); assert.ok(!b.news().some((x) => x.body.includes('我自己发出去的'))); clean(b)
+  await b.start(); await known(b); assert.match(b.logs(), /存着的主人编号不对，已经换掉/); await b.open('dm', 'at')
+  b.dws.feed(my('我自己发出去的')); b.dws.feed(say('at', '机器人在群里说的', { sender: '群里的机器人', sender_open_dingtalk_id: ROBOT })); await until('机器人说的交了', () => b.news().find((x) => /机器人在群里说的/.test(x.body)), 20000); assert.ok(!b.news().some((x) => x.body.includes('我自己发出去的'))); clean(b)
 })
 test('「我是谁」没给编号：存着的机器人编号反查不过，清掉；查回来的全是机器人发的也不认；先按名字拦；主人发一条就认准', async () => {
-  const b = await pc({ self: 'none', own: [robot('r1')] }, FAST); await b.stop(); sql(`DELETE FROM meta WHERE k IN ('me','me.ok'); INSERT INTO meta(k,v) VALUES('me','${ROBOT}')`); await b.start(); await until('清掉了', () => /存着的主人编号不对，已经清掉/.test(b.logs())); assert.equal(meta(b, 'me'), undefined); await b.open('dm')
+  const b = await pc({ self: 'none' }, FAST); await b.stop(); sql(`DELETE FROM meta WHERE k IN ('me','me.ok'); INSERT INTO meta(k,v) VALUES('me','${ROBOT}')`); await b.start(); await until('清掉了', () => /存着的主人编号不对，已经清掉/.test(b.logs())); assert.equal(meta(b, 'me'), undefined); await b.open('dm')
   b.dws.set({ people: { 'open-same': 'staff-2' } }); b.dws.feed(my('同名的先来一条', { sender_open_dingtalk_id: 'open-same' })); await until('反查过，不是', () => /反查一个编号是不是主人：.*是别人/.test(b.logs())); assert.equal(meta(b, 'me'), undefined); assert.match(b.logs(), /编号还没认准，按名字拦的/)
   b.dws.set({ people: { 'open-same': 'staff-2', [MY]: ME.user_id } }); b.dws.feed(my('我自己发出去的')); await known(b); b.dws.feed(say('o2o_all', '别人发的')); const one = await news(b, 1); assert.match(one.body, /别人发的/); assert.ok(!/我自己发出去的|同名的先来/.test(one.body)); clean(b); silent(b)
 })

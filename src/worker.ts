@@ -1,7 +1,7 @@
 // 入口。启用后常驻：先检查一遍，再等面板和本机网页的操作。收发消息的事在 link.ts，每个连接一份。
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CONNECTING, health, machineProblems, overall, type Health, type Problem } from './checks'
@@ -57,7 +57,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** 开着的时候新发现的 bot，和发现的时间。null 是还没拿到过列表。 */
   let known: Map<string, number> | null = null, problems: Problem[] = [], spare: State['spare'] = [], version = 1, scans = 0
   const issues = createIssues(log)
-  let state: State = { checking: true, checkedAt: 0, overall: { text: '钉钉：正在检查', tone: 'neutral', tip: '钉钉：正在检查' }, problems: [], canKeep: false, rows: [], scan: null, view: { at: 'list' }, login: { checked: false, who: null, all: [], step: null }, issues: [], companies: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], options: { ...DEFAULTS }, root: '' }
+  let state: State = { checking: true, checkedAt: 0, overall: { text: '钉钉：正在检查', tone: 'neutral', tip: '钉钉：正在检查' }, problems: [], canKeep: false, rows: [], scan: null, view: { at: 'list' }, login: { checked: false, who: null, all: [], step: null }, issues: [], companies: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], options: { ...DEFAULTS }, root: '', version: '' }
   const crashed = (e: unknown): void => { log.say(`插件自己出错，要退出了：${explain(e)} ${(e as Error)?.stack ?? ''}`); run?.crashed(e) }
   process.on('uncaughtExceptionMonitor', crashed) // 只记下来，照样退出，由 Orca 拉起
   stop = async () => { alive = false; skill.drop(); /* 最先做，是同步的：Orca 最多等两秒，后面的慢了、出错了都不能耽误它 */ login.stop(); clearInterval(guard); clearTimeout(soon); watcher.stop(); process.off('uncaughtExceptionMonitor', crashed); parting?.(); scanning?.abort(); await Promise.all([web.stop(), query.stop(), events.stop(), ...[...links.values()].map((x) => x.link.stop(1500))]); run?.stopped() }
@@ -65,7 +65,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { b } = f, link = links.get(b.id)?.link, h: Health = health(b, f.hasSecret, f.verdict, f.bot, link?.status().live ?? null)
     return { id: b.id, robotName: robotName(b), named: !!b.robot?.name, robotId: link?.status().robotCode || b.robot?.clientId || '', health: h, ownerName: b.owner?.name ?? '', confirmed: isConfirmed(b), who: b.access.who, files: b.access.files, list: b.access.list.map(person), outside: b.access.outside, reply: b.access.reply, live: link ? traffic(link) : null }
   }
-  log.say(`插件启动：${process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.versions.node}`}，${process.platform}`)
+  try { state.version = String((JSON.parse(readFileSync(path.join(HERE, 'orca-plugin.json'), 'utf8')) as { version?: unknown }).version ?? '') } catch (e) { log.say(`插件自己的版本号没读到，界面上不写：${explain(e)}`) }
+  log.say(`插件启动：${state.version || '不知道哪一版'}，${process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.versions.node}`}，${process.platform}`)
 
   const show = (patch: Partial<State>): void => { state = { ...state, ...patch }; version++; if (alive) orca.panels.post('state.changed', state) }
   async function statusBar(): Promise<void> {

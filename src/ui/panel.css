@@ -604,6 +604,8 @@ html.dark .qr-overlay {
 }
 .menu-confirm .row-actions { align-self: flex-end; }
 
+.menu-version { padding: 6px 8px 3px; font-size: 11px; color: var(--text-muted); }
+
 /* Issue Drawer */
 .issue-drawer-wrap {
   padding: 10px 14px 2px;

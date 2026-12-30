@@ -31,10 +31,10 @@ export function readReply(body: string, tag: string): { text: string; why: strin
 }
 /** 发到哪：单聊按人，群按会话。who 是给主人看的叫法。 */
 export type To = { conv: string; single: boolean; id: string; who: string }
-/** sure：钉钉明说了不行；不然就是不知道发没发成。task 用来查这一条的编号。 */
+/** sure：钉钉明说了不行；不然就是不知道发没发成。task 是钉钉给的发送编号，留着以后查。 */
 export type SendResult = { ok: true; task: string } | { ok: false; sure: boolean; why: string }
 type Out = To & { key: string; text: string; at: number; tries: number; next: number }
-export type Sent = { conv: string; key: string; at: number; task: string; id: string }
+type Sent = { conv: string; key: string; at: number; task: string }
 export type Replies = ReturnType<typeof createReplies>
 export function createReplies(o: { log: Log; options: () => Options; send: (to: To, text: string, key: string) => Promise<SendResult>; /** 现在能不能发。 */ allowed: () => boolean; /** 要让主人知道的一句。 */ tell: (key: string, note: string) => void; changed: () => void }) {
   const { log } = o; let box: Inbox | null = null, timer: NodeJS.Timeout | undefined, busy = false; const bad = new Map<string, { at: number; msg: string }>(), full = new Map<string, { who: string; until: number }>()
@@ -48,7 +48,7 @@ export function createReplies(o: { log: Log; options: () => Options; send: (to: 
     const away = (): void => put(b, outs(b).filter((y) => y.key !== x.key)); if (now - x.at > STALE) { away(); log.say(`一条回复放了 ${span(now - x.at)}没发出去，不发了`); o.tell(x.key, `给${x.who}的回复没发出去，已经隔太久，不发了`); return arm(10) }
     busy = true; const t0 = Date.now(); let r: SendResult; try { r = await o.send(x, x.text, x.key) } catch (e) { r = { ok: false, sure: false, why: explain(e) } } finally { busy = false }
     try {
-      if (r.ok) { away(); keep(b, [...sent(b), { conv: x.conv, key: x.key, at: Date.now(), task: r.task, id: '' }].slice(-300)); log.say(`用主人的名义回了一条：${x.single ? '单聊' : '群里'}，编号 ${x.key}，${Date.now() - t0}ms，第 ${x.tries + 1} 次${x.tries ? '才成' : ''}`) }
+      if (r.ok) { away(); keep(b, [...sent(b), { conv: x.conv, key: x.key, at: Date.now(), task: r.task }].slice(-300)); log.say(`用主人的名义回了一条：${x.single ? '单聊' : '群里'}，编号 ${x.key}，${Date.now() - t0}ms，第 ${x.tries + 1} 次${x.tries ? '才成' : ''}`) }
       else if (box === b) { // 停下以后才知道没成的，停的时候已经说过了
         const wait = AGAIN[x.tries]; log.say(`回复没发成，第 ${x.tries + 1} 次，编号 ${x.key}，${Date.now() - t0}ms，${r.sure || !wait ? '不再试' : `${span(wait)}后用同一个编号再发`}：${r.why}`)
         if (r.sure || !wait) { away(); const msg = `给${x.who}的回复${r.sure ? '没发出去' : '不知道发出去没有'}（${log.mask(r.why.split('，它说：').at(-1)!).slice(0, 80)}）`; bad.set(x.key, { at: Date.now(), msg }); o.tell(x.key, msg); o.changed() } else put(b, outs(b).map((y) => (y.key === x.key ? { ...y, tries: y.tries + 1, next: Date.now() + wait } : y)))
@@ -66,7 +66,6 @@ export function createReplies(o: { log: Log; options: () => Options; send: (to: 
     full(conv: string, who: string): boolean { const b = box!, l = recent(b, conv); if (l.length < o.options().autoLimit) { full.delete(conv); return false } full.set(conv, { who, until: Math.min(...l) + HOUR }); return true },
     /** 这个时候以后，插件往这个会话发了几条。 */
     count: (conv: string, since: number): number => sent(box!).filter((s) => s.conv === conv && s.at >= since).length,
-    sent, keep,
     troubles(): Trouble[] {
       const now = Date.now(), t = (key: string, badge: string, msg: string): Trouble => ({ key: `auto.${key}`, source: '全自动', level: 'warning', badge, msg, act: '', botId: '', id: '' })
       return [...[...full].filter(([, f]) => f.until > now).map(([c, f]) => t(`full.${c}`, '只提醒', `${f.who}这一小时已经替你回了 ${o.options().autoLimit} 次，先只提醒你`)), ...[...bad].filter(([, x]) => now - x.at < HOUR).map(([k, x]) => t(k, '没发出去', x.msg))]

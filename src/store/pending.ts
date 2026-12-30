@@ -28,6 +28,8 @@ export function createPending(db: DatabaseSync, dir: string) {
     back(): void { run('UPDATE pending SET taken=0') },
     /** 主人自己发的，不该排着。返回去掉了几条。 */
     drop: (me: string): number => Number(db.prepare("DELETE FROM pending WHERE kind IN ('dm','at','group') AND object IN (SELECT id FROM messages WHERE sender_id=?)").run(me).changes),
+    /** 以前的「有一条带 AI 标记的消息，用你的名义发……」，不再交。返回去掉了几条。 */
+    sweep: (): number => Number(db.prepare("DELETE FROM pending WHERE kind='alert' AND note LIKE '%有一条带 AI 标记的消息，用你的名义发%不是插件发的'").run().changes),
     clear(): void { run('DELETE FROM pending') },
     place(conv: string): Place { const c = one('SELECT title, single FROM conversations WHERE id=?', conv); return { title: str(c.title), single: !!c.single } },
     /** 单聊的对方是谁：不是主人自己的那一个。 */

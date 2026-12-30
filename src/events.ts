@@ -3,7 +3,7 @@
 import { mkdirSync, realpathSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { authSays, DENIED, errorOf, how, nativeDws, type Ran, reason, runDws } from './dws'
-import type { SendResult, Sent, To } from './auto'
+import type { SendResult, To } from './auto'
 import { DEFAULTS, type Options } from './fields'
 import type { Trouble } from './issues'
 import { listen, type Ended, type Listener } from './listen'
@@ -12,11 +12,11 @@ import { explain, span, type Log } from './log'
 import { createMe } from './me'
 import { others } from './others'
 import type { Done, EventRow } from './protocol'
-import { createPilot, type Own } from './pilot'
+import { createPilot } from './pilot'
 import { clock, MINUTE, offline, plan, SPENT, type Miss } from './retry'
 import type { Bot } from './orca/bots'
 import type { Topic } from './store/find'
-import { beijing, fromBeijing, hasInbox, inboxDir, openInbox, type Chore, type Inbox, type Msg, type Rec } from './store/inbox'
+import { beijing, hasInbox, inboxDir, openInbox, type Chore, type Inbox, type Msg, type Rec } from './store/inbox'
 export type Account = { corpId: string; userId: string; name: string; org: string }
 export const KINDS = {
   dm: { name: '私聊消息', keys: ['user_im_message_receive_o2o_all'] }, group: { name: '群消息', keys: ['user_im_message_receive_group_all'] }, at: { name: '@我的消息', keys: ['user_im_message_receive_at'] },
@@ -55,7 +55,7 @@ export type Halt = { why: 'paused' | 'gone' | 'choose' | 'auth' | 'denied' | 'se
 /** 照这个来收：哪种模式、交给哪个 bot。 */
 export type Plan = { mode: 'copilot' | 'auto'; bot: { id: string; name: string } }
 export type Events = ReturnType<typeof createEvents>
-export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void; /** 登录还能不能用。 */ usable: () => boolean; /** 整台电脑上主人关掉的那几种。 */ shut: () => Kind[]; /** 选的 bot 没了。 */ gone: () => void; /** 登录着几家时是这一家的叫法，只有一家就是空的。 */ org: () => string; /** 别家已经存了同一条没有，是的话返回原因。 */ twin: (m: Msg) => string; /** 写给 bot 看的「公司:人」，它用 dws 时照着写。写不了就是空的。 */ profile: () => string; /** 插件从别家的登录替主人发出去的：同一个单聊两家都查得到，不能当成别人发的。 */ sentElsewhere: () => Sent[] }) {
+export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void; /** 登录还能不能用。 */ usable: () => boolean; /** 整台电脑上主人关掉的那几种。 */ shut: () => Kind[]; /** 选的 bot 没了。 */ gone: () => void; /** 登录着几家时是这一家的叫法，只有一家就是空的。 */ org: () => string; /** 别家已经存了同一条没有，是的话返回原因。 */ twin: (m: Msg) => string; /** 这件事别家已经提醒过没有，是的话返回是哪家；没有就算这一家提醒的。 */ already: (what: string, at: number) => string; /** 写给 bot 看的「公司:人」，它用 dws 时照着写。写不了就是空的。 */ profile: () => string }) {
   const { log } = o, lanes = ALL.map((kind): Lane => ({ kind, name: `收${KINDS[kind].name}`, run: null, alone: false, up: false, upAt: 0, used: 0, tries: 0, until: 0, base: '', drops: 0, again: undefined, lost: undefined, settle: () => {}, halt: new AbortController() })), laneOf = (k: Kind): Lane => lanes[ALL.indexOf(k)]!
   let who: Account | null = null, box: Inbox | null = null, boxWhy = '', paused = false, dead = false, trimmed = 0
   /** 想开着的；没开成的；点开以后还没有收成过的（all 是进副驾驶时一起开的）。试完了还是没开成，开关回到关，下次启动不会自己去开。 */
@@ -73,7 +73,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   let mode: Mode = 'off', bot: { id: string; name: string } | null = null
   /** 开着哪几种。切回默认以后也留着，下次进来照旧；「-」是一种都不要。 */
   const remember = (): void => { box?.set('kinds', [...want].join(',') || '-') }
-  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, own, send, sentId, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: o.gone, org: o.org, profile: o.profile, sentElsewhere: o.sentElsewhere })
+  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, send, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: o.gone, org: o.org, profile: o.profile })
   /** 哪些是主人自己发的。认准了，停着的全自动接着做。 */
   const me = createMe({ log, box: () => box, who: () => who, ask, changed: () => { changed(); pilot.kick() } })
   function fail(k: Kind, why: string, x: Partial<Fail> = {}): void {
@@ -249,24 +249,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
       if (miss.files) throw new Error(`${how(cli, args, r)}${kept ? `，存下 ${kept} 个` : ''}${what}`); log.say(`取附件：${how(cli, args, r)}，存下 ${kept} 个${big ? `，太大没留 ${big} 个` : ''}${what}${c.tries ? `，第 ${c.tries + 1} 次才成` : ''}`)
     } finally { rmSync(cwd, { recursive: true, force: true }) }
   }
-  // ---------- 主人自己发出去的 ----------
-  /** 查主人在这段时间发出去的。不用 dws 的 +search-msg：它在通讯录里核对不上这个人时，会把结果全丢掉，还照样说成功。回来的里面会混着别人和群机器人发的，用之前要按编号挑。 */
-  async function search(from: number, to: number): Promise<Own[]> {
-    const w = who; if (!box || !w) throw new Error('停下来了'); const args = ['chat', 'message', 'search-advanced', '--user', w.userId, '--start', `${beijing(from)}+08:00`, '--end', `${beijing(to + 999)}+08:00`, '--limit', '100', '--page-all', '-f', 'json'], { x, line } = await ask(args)
-    const list = (x.result as Rec | undefined)?.conversationMessagesList; if (!Array.isArray(list)) throw new Error(`${line}，回应里没有消息`); const p = x.paging as Rec | undefined; if (p?.complete === false) log.say(`查主人发出去的，只查到一部分：${text(p.stopReason)}`)
-    return (list as Rec[]).flatMap((c) => (Array.isArray(c.messages) ? c.messages as Rec[] : []).map((m): Own => ({ id: text(m.openMessageId, m.messageId), at: fromBeijing(text(m.createTime).slice(0, 19)), conv: text(c.openConversationId, m.openConversationId), title: text(c.title, m.conversationTitle), senderId: text(m.senderOpenDingTalkId, m.senderId), ai: byAi(m) }))).filter((m) => m.id)
-  }
-  /** 其中真是主人自己发的。编号还没认准就不去对，等认准了从上次对到的地方接着对。 */
-  async function mine(from: number, to: number): Promise<Own[]> {
-    if (me.due()) await me.look(); const id = box?.self(); if (!id) throw new Error(UNSURE)
-    const all = await search(from, to), some = all.filter((m) => m.senderId === id); if (all.length > some.length) log.say(`查主人发出去的，回来 ${all.length} 条，有 ${all.length - some.length} 条是别人或机器人发的，不算`); return some
-  }
-  /** 主人自己发出去的，带着有没有 AI 标记。查的结果里可能没带标记，没带的再按编号查一次。 */
-  async function own(from: number, to: number): Promise<Own[]> {
-    const all = await mine(from, to), rest = all.filter((m) => !m.ai), some = rest.sort((p, q) => q.at - p.at).slice(0, 500); if (rest.length > some.length) log.say(`主人发出去的太多，只细看最近 ${some.length} 条，没细看 ${rest.length - some.length} 条`)
-    for (let i = 0; i < some.length; i += 50) { const part = some.slice(i, i + 50), { x, line } = await ask(['chat', 'message', 'list-by-ids', '--msg-ids', part.map((m) => m.id).join(), '-f', 'json']), l = Array.isArray(x.result) ? x.result : (x.result as Rec | undefined)?.messages; if (!Array.isArray(l)) throw new Error(`${line}，回应里没有消息`); for (const m of l as Rec[]) if (byAi(m)) for (const o of part) if (o.id === text(m.openMessageId, m.messageId)) o.ai = true }
-    return all
-  }
+  // ---------- 用主人的名义发 ----------
   /** 运行一次「发消息」。缺授权时 dws 会自己打开授权网页：平时不告诉它屏幕在哪，免得没人看着的时候弹出来（Linux 上管用，别的系统会弹这一次）；show 是主人刚点的，才告诉它。 */
   async function post(cli: string, where: string, id: string, text: string, key: string, show?: NodeJS.ProcessEnv): Promise<{ r: Ran; e: ReturnType<typeof errorOf> | null; line: string }> {
     const args = ['chat', 'message', 'send', `--${where}=${id}`, `--content=${text}`, '--ai-tag=true', `--idempotency-key=${key}`, '-f', 'json', ...profile()], r = await cancelable(cli, args, 60000, quit.signal, undefined, show ?? NO_SCREEN); return { r, e: r.code === 0 ? null : errorOf(r), line: how(cli, args, r) }
@@ -287,12 +270,10 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     const b = box, { r, e, line } = await post(cli, to.single ? 'open-dingtalk-id' : 'conversation-id', to.id, text, key)
     if (e?.server.startsWith('PAT_') && b && box === b) { b.set('auth', e.server); log.say('钉钉要先授权才能发，全自动先停着，只提醒主人'); changed() }
     if (e) return { ok: false, sure: r.code === 3 || (!!e.server && e.retryable !== true), why: `${line}，它说：${e.message}` }
-    try { const x = JSON.parse(r.out) as Rec; if (x.success === false || x.ok === false) return { ok: false, sure: true, why: `${line}，说没有发成` }; const task = find(x, 'openTaskId'); if (!task) log.say('发出去了，但回应里没有发送编号，之后按时间认'); return { ok: true, task } } catch { return { ok: false, sure: false, why: `${line}，回应看不懂` } }
+    try { const x = JSON.parse(r.out) as Rec; if (x.success === false || x.ok === false) return { ok: false, sure: true, why: `${line}，说没有发成` }; const task = find(x, 'openTaskId'); if (!task) log.say('发出去了，但回应里没有发送编号'); return { ok: true, task } } catch { return { ok: false, sure: false, why: `${line}，回应看不懂` } }
   }
-  async function sentId(task: string): Promise<string> { return find((await ask(['chat', 'message', 'query-send-status', `--open-task-id=${task}`, '-f', 'json'])).x, 'openMessageId') }
   /** 不管套了几层，找到这个名字的值。 */
   function find(v: unknown, name: string): string { if (!v || typeof v !== 'object') return ''; for (const [k, x] of Object.entries(v)) { const y = k === name && typeof x === 'string' ? x : find(x, name); if (y) return y } return '' }
-  const text = (...v: unknown[]): string => String(v.find((y) => typeof y === 'string' && y) ?? ''), byAi = (m: Rec): boolean => !!m.messageAiSendFlag && !/^(false|0|none)$/i.test(String(m.messageAiSendFlag))
   /** 问一次 dws。line 是给日志看的那句：运行了什么、多久、退出码。 */
   async function ask(args: string[]): Promise<{ x: Rec; line: string }> {
     const cli = o.cli(); if (!cli) throw new Error('停下来了'); const full = [...args, ...profile()], r = await cancelable(cli, full, 60000, quit.signal), line = how(cli, full, r); if (r.code !== 0) throw new Error(`${line}，它说：${reason(r)}`)
@@ -304,7 +285,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   function trim(): void { const x = o.limits(); if (!x || !box) return; trimmed = Date.now(); box.trim(x.personalDays) }
   async function enter(w: Account): Promise<void> {
     boxWhy = ''; try { box = await openInbox(inboxDir(w.corpId, w.userId), { name: w.name, org: w.org }, log); trim() } catch (e) { boxWhy = `存个人事件的文件打不开：${(e as Error).message}`; log.say(`存个人事件的文件打不开：${explain(e)}`); throw new Error(boxWhy, { cause: e }) }
-    box.twin(o.twin); old(box); for (const k of ALL) { const t = Number(box.get(`last.${k}`)); if (t) last.set(k, t) } const id = box.get('me'); if (id) log.hideId(id)
+    box.twin(o.twin); box.already(o.already); old(box); box.sweep(); for (const k of ALL) { const t = Number(box.get(`last.${k}`)); if (t) last.set(k, t) } const id = box.get('me'); if (id) log.hideId(id)
   }
   /** 0.2.0 只收不处理，现在要有 bot 才收。原来开着的：停下，记着是哪几种；「钉钉消息」拆成私聊和群消息，记着的各抄一份。存下的不动。 */
   function old(b: Inbox): void {
@@ -376,7 +357,6 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     leave: (why: string): Promise<unknown> => leave('', why), gone: (): Promise<unknown> => leave('gone'),
     /** 没开成的都再开一次。 */
     retry(): Done { const ks = [...failed.keys()].filter((k) => want.has(k) || failed.get(k)!.hold); for (const k of ks) { failed.delete(k); want.add(k); laneOf(k).used = laneOf(k).drops = 0; laneOf(k).alone = false }; if (ks.length) void turn('重试', () => open(ks.map(laneOf), '点了重试')).then(changed); changed(); return { ok: true, message: '' } },
-    sent: (): Sent[] => pilot.sent(),
     /** 从这一刻起不再替主人发。 */
     quiet: (): void => pilot.quiet(true), mode: (): Mode => mode, bad: (): string => boxWhy,
     /** 别家来问：这一条你存了没有。编号一样；或者都是私聊、发的人和内容一样、只差一点点时间，返回差多少毫秒。 */
