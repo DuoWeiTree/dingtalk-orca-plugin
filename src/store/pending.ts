@@ -1,7 +1,7 @@
 // 还没交给 bot 的：收到时和内容一起存下，所以插件重启、Orca 重开后接着交，不会漏。交到了就删。
 import type { DatabaseSync } from 'node:sqlite'
 import path from 'node:path'
-import { say, when } from './find'
+import { absent, say, when } from './find'
 /** alert 是要马上告诉主人的一句话，写在 note 里。 */
 export type Sort = 'dm' | 'at' | 'group' | 'mail' | 'calendar' | 'stamp' | 'todo' | 'video' | 'alert'
 /** came 是到本机的时间；late：断开期间的，后来才补上。 */
@@ -39,7 +39,7 @@ export function createPending(db: DatabaseSync, dir: string) {
       if (kind === 'alert') return { at: w.came, who: '', text: w.note, files: [] }
       if (kind === 'dm' || kind === 'at' || kind === 'group') {
         const m = one('SELECT at, sender, text FROM messages WHERE id=?', id), files = (db.prepare('SELECT name, file FROM attachments WHERE message_id=?').all(id) as Rec[]).map((f) => (f.file ? `${str(f.name)}，在本机 ${path.join(dir, str(f.file))}` : `${str(f.name)}，太大，没有下载`))
-        return { at: Number(m.at ?? w.came), who: str(m.sender), text: say(m.text), files: !files.length && one("SELECT 1 x FROM chores WHERE kind='file' AND id=?", id).x ? ['还没下载好'] : files }
+        return { at: Number(m.at ?? w.came), who: str(m.sender), text: say(m.text), files: [...files, ...absent(db, id, files.length)] }
       }
       const [r, text] = ((): [Rec, string] => {
         if (kind === 'mail') { const m = one('SELECT at, subject FROM mails WHERE id=?', id); return [m, `新邮件「${say(m.subject) || '标题还没取到'}」`] }

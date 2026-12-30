@@ -10,7 +10,8 @@ export type Binding = {
   source: 'robot' // 消息从哪来。以后加 employee（数字员工）、personal（本人事件）
   robot: { clientId: string; name?: string } | null // name 是钉钉里的机器人名字，扫码建的才有
   bot: { id: string; name: string } | null
-  owner: (Person & { boundAt: string }) | null
+  /** sure：核对过，是用这台电脑的人。0.3.3 和以前把扫码的人直接当主人，那时记的没有这一项，要再核对一次。 */
+  owner: (Person & { boundAt: string; sure?: true }) | null
   access: { who: Who; files: Files; list: Person[]; outside: Outside; reply: string }
   /** 放宽给别人时点的确认。只对当时那个 bot 和那个范围有效，换了就要重新确认。只有主人能用时不需要。 */
   confirmed: { botId: string; who: Who; at: string } | null
@@ -34,6 +35,7 @@ function readBinding(raw: Raw, id: string, at: string, problems: string[]): Bind
     else Object.assign(b, { [k]: Object.fromEntries(keys.map((x) => [x, String((v as Raw)[x]).trim()])) })
   }
   if (b.robot && isObj(raw.robot) && text(raw.robot.name)) b.robot.name = raw.robot.name.trim()
+  if (b.owner && isObj(raw.owner) && raw.owner.sure === true) b.owner.sure = true
   const a = raw.access ?? {}, bad = (k: string, why: string) => problems.push(`${at}.access${k}：${why}`)
   if (!isObj(a)) bad('', '应该是一对大括号。先用默认值')
   else {

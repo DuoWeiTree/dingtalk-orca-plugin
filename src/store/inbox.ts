@@ -15,13 +15,14 @@ export const inboxDir = (corpId: string, userId: string): string => path.join(in
 const DB = 'inbox.db', VERSION = 1, DAY = 86400000
 /** 原样留着、出错时核对用的，只留这么多天。 */
 const RAW_DAYS = 30
-/** 对象各一张表。at 是钉钉说的时间，新的盖旧的；detail 是另外查到的详情。raw 是收到的每一条的留痕；chores 是还要再查一次的；pending 是还没交给 bot 的，交到了就删。 */
+/** 对象各一张表。at 是钉钉说的时间，新的盖旧的；detail 是另外查到的详情。raw 是收到的每一条的留痕；chores 是还要再查一次的；missed 是一条消息里没取下来的附件有几个，drive 是其中的钉盘文件；pending 是还没交给 bot 的，交到了就删。 */
 const TABLES = `
 CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY, at INTEGER NOT NULL, name TEXT);
 CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, at INTEGER NOT NULL, title TEXT, single INTEGER);
 CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, at INTEGER NOT NULL, conversation_id TEXT, sender_id TEXT, sender TEXT, text TEXT, at_me INTEGER NOT NULL DEFAULT 0, quoted TEXT, forwarded TEXT, filled INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id, at); CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender_id, at); CREATE INDEX IF NOT EXISTS messages_at ON messages(at);
 CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY, at INTEGER NOT NULL, message_id TEXT NOT NULL, name TEXT, file TEXT, size INTEGER);
+CREATE TABLE IF NOT EXISTS missed(id TEXT PRIMARY KEY, at INTEGER NOT NULL, files INTEGER NOT NULL, drive INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS mails(id TEXT PRIMARY KEY, at INTEGER NOT NULL, email TEXT, subject TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, at INTEGER NOT NULL, title TEXT, change TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY, at INTEGER NOT NULL, title TEXT, status TEXT, result TEXT, process_code TEXT, created INTEGER, finished INTEGER);
@@ -31,7 +32,11 @@ CREATE TABLE IF NOT EXISTS raw(id TEXT PRIMARY KEY, at INTEGER NOT NULL, type TE
 CREATE TABLE IF NOT EXISTS chores(kind TEXT NOT NULL, id TEXT NOT NULL, arg TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL, PRIMARY KEY(kind, id));
 CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY, kind TEXT NOT NULL, object TEXT NOT NULL, conversation_id TEXT NOT NULL, came INTEGER NOT NULL, late INTEGER NOT NULL, note TEXT NOT NULL, taken INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);`
-const AGED = ['people', 'conversations', 'messages', 'attachments', 'mails', 'schedules', 'approvals', 'todos', 'meetings'] as const
+const AGED = ['people', 'conversations', 'messages', 'attachments', 'missed', 'mails', 'schedules', 'approvals', 'todos', 'meetings'] as const
+/** 消息里写着能下载的编号，dws 会照着去取。 */
+const FILE = /(fileId|mediaId|resourceId)\s*[:=]/, FILES = new RegExp(FILE, 'g')
+/** 钉盘文件的预览链接，不是聊天附件。里面的 fileId 是另一种编号，dws 拿它取不下来，再试也一样。`&` 可能写成 `&amp;`。 */
+const DRIVE = /dingtalk:\/\/dingtalkclient\/page\/yunpan\?[^\s)]*?\bfileId=(\d+)[^\s)]*/gi
 type Table = 'people' | 'conversations' | 'mails' | 'schedules' | 'approvals' | 'todos' | 'meetings'
 export type Rec = Record<string, unknown>
 class Odd extends Error {}
@@ -82,7 +87,7 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     run('INSERT INTO messages(id,at,conversation_id,sender_id,sender,text,at_me,quoted,forwarded,filled) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET at_me=max(at_me,excluded.at_me)', m.id, m.at, m.conv, m.senderId, m.sender, m.text, m.me ? 1 : 0, json(m.quoted), json(m.forwarded), m.filled ? 1 : 0)
     if (m.conv) put('conversations', m.conv, m.at, { title: m.title, ...(m.single !== null && { single: m.single ? 1 : 0 }) }); if (m.senderId) put('people', m.senderId, m.at, { name: m.sender })
     if (!met && m.single === false && !m.title) chore('group', m.conv) // 送来的群消息不带群名，头一次见到就去查一次
-    if (fresh && /(fileId|mediaId|resourceId)\s*[:=]/.test(m.text)) chore('file', m.id)
+    if (fresh && FILE.test(m.text)) chore('file', m.id)
     if (judge && (fresh || m.me)) { const why = fresh ? judge(m) : ''; if (!why) pending.message(m.id, m.me ? 'at' : m.single ? 'dm' : 'group', m.conv, m.filled, fresh) } return fresh
   }
   const raw = (type: string, id: string, at: number, r: Rec): boolean => run('INSERT OR IGNORE INTO raw(id,at,type,body) VALUES(?,?,?,?)', `${type}:${id}`, at, type, JSON.stringify(clean(r))) > 0
@@ -134,6 +139,14 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
       const name = path.basename(from), size = statSync(from).size, big = size > max, to = path.join(folder(messageId), name); if (!big) { mkdirSync(folder(messageId), { recursive: true, mode: 0o700 }); chmodSync(from, 0o600); renameSync(from, to) }
       const at = (db.prepare('SELECT at FROM messages WHERE id=?').get(messageId) as { at: number } | undefined)?.at ?? Date.now(); run('INSERT OR REPLACE INTO attachments(id,at,message_id,name,file,size) VALUES(?,?,?,?,?,?)', `${messageId}/${name}`, at, messageId, name, big ? null : path.relative(dir, to), size); return big ? 'big' : 'kept'
     },
+    /** 没取下来的里面，几个是钉盘文件、几个是别的，记下来给 bot 说。fails 是 dws 说的每一个；没说是哪个的，消息里又只有钉盘链接，就算钉盘的。null 是整个没取成，不知道缺哪些，照消息里写的数。 */
+    miss(messageId: string, fails: unknown[] | null): { files: number; drive: number } {
+      const m = db.prepare('SELECT at, text FROM messages WHERE id=?').get(messageId) as { at: number; text: string } | undefined, t = m?.text ?? '', ids = new Set([...t.matchAll(DRIVE)].map((x) => x[1]!)), others = t.replace(DRIVE, '').match(FILES)?.length ?? 0
+      const drive = fails ? fails.filter((f) => { const s = JSON.stringify(f); return ids.size > 0 && (!others || [...ids].some((id) => new RegExp(`(?<!\\d)${id}(?!\\d)`).test(s))) }).length : ids.size, files = fails ? fails.length - drive : others || (drive ? 0 : 1)
+      if (files + drive) run('INSERT OR REPLACE INTO missed(id,at,files,drive) VALUES(?,?,?,?)', messageId, m?.at ?? Date.now(), files, drive); else run('DELETE FROM missed WHERE id=?', messageId); return { files, drive }
+    },
+    /** 不再试了。前面记过缺几个的，照那次的。 */
+    giveUp(messageId: string): void { if (!db.prepare('SELECT 1 FROM missed WHERE id=?').get(messageId)) this.miss(messageId, null) },
     /** 清掉过期的。 */
     trim(days: number): void {
       const until = Date.now() - days * DAY, old = db.prepare('SELECT DISTINCT message_id FROM attachments WHERE at<?').all(until) as { message_id: string }[]; for (const x of old) rmSync(folder(x.message_id), { recursive: true, force: true })

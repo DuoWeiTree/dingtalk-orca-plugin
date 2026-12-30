@@ -203,7 +203,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     if (working) return; working = true
     try { for (;;) { const b = box, c = !dead && !paused && who && b?.next(); if (!b || !c) return; const cli = o.cli(); if (!cli) return; const stop = quit.signal
       try { await (c.kind === 'file' ? files : c.kind === 'group' ? group : detail)(b, cli, c, stop); if (stop.aborted) return; b.done(c) }
-      catch (e) { if (stop.aborted) return; const what = c.kind === 'file' ? '附件' : c.kind === 'group' ? '群名' : c.kind === 'mail' ? '邮件正文' : '日程详情', wait = [1, 5, 30][c.tries]; log.hideId(c.id); if (wait) b.later(c, wait * MINUTE); else b.done(c); log.say(`取${what}没成：${explain(e)}，${wait ? `${wait} 分钟后再试` : '不再试了'}`) }
+      catch (e) { if (stop.aborted) return; const what = c.kind === 'file' ? '附件' : c.kind === 'group' ? '群名' : c.kind === 'mail' ? '邮件正文' : '日程详情', wait = [1, 5, 30][c.tries]; log.hideId(c.id); if (wait) b.later(c, wait * MINUTE); else { if (c.kind === 'file') b.giveUp(c.id); b.done(c) } log.say(`取${what}没成：${explain(e)}，${wait ? `${wait} 分钟后再试` : '不再试了'}`) }
     } } catch (e) { log.say(`取详情时出错：${explain(e)}`) } finally { working = false }
   }
   async function detail(b: Inbox, cli: string, c: Chore, stop: AbortSignal): Promise<void> {
@@ -221,7 +221,8 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
       const args = ['chat', '+messages-mget', '--msg-ids', c.id, '--download-resources', '--no-reactions', '--no-threads', '--output-dir', 'got', '-f', 'json', ...profile()], r = await cancelable(cli, args, 600000, stop, cwd); if (stop.aborted) return; if (r.code !== 0) throw new Error(`${how(cli, args, r)}，它说：${reason(r)}`)
       const x = ((JSON.parse(r.out) as Rec).resourceDownloads ?? {}) as { downloads?: { localPath?: string }[]; failures?: { error?: string }[] }, base = realpathSync(cwd) + path.sep; let kept = 0, big = 0
       for (const d of x.downloads ?? []) { const f = realpathSync(path.resolve(cwd, d.localPath ?? '')); if (!f.startsWith(base)) throw new Error('附件放到了别处，没有收'); if (b.keep(c.id, f, (o.limits()?.maxFileMB ?? DEFAULTS.maxFileMB) * 1048576) === 'kept') kept++; else big++ }
-      if (x.failures?.length) throw new Error(`${how(cli, args, r)}，${x.failures.length} 个没下载成：${x.failures[0]!.error ?? ''}`); log.say(`取附件：${how(cli, args, r)}，存下 ${kept} 个${big ? `，太大没留 ${big} 个` : ''}${c.tries ? `，第 ${c.tries + 1} 次才成` : ''}`)
+      const bad = x.failures ?? [], miss = b.miss(c.id, bad), what = bad.length ? `，${bad.length} 个没下载成${miss.drive ? `（钉盘文件 ${miss.drive} 个，不再试）` : ''}：${bad[0]!.error ?? ''}` : ''
+      if (miss.files) throw new Error(`${how(cli, args, r)}${kept ? `，存下 ${kept} 个` : ''}${what}`); log.say(`取附件：${how(cli, args, r)}，存下 ${kept} 个${big ? `，太大没留 ${big} 个` : ''}${what}${c.tries ? `，第 ${c.tries + 1} 次才成` : ''}`)
     } finally { rmSync(cwd, { recursive: true, force: true }) }
   }
   // ---------- 主人自己发出去的 ----------

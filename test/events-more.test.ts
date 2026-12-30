@@ -3,10 +3,10 @@ import { assert } from 'orca/testing'
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { inboxRoot } from '../src/store/inbox'
+import { inboxRoot, openInbox } from '../src/store/inbox'
 import { quiet, until } from './box'
 import { ME, OTHER } from './dws'
-import { dirOf, old, pc, say, test } from './events-box'
+import { dirOf, FAST, news, old, pc, say, sql, test } from './events-box'
 
 test('断了写正在打开，连上再收；断开期间的聊天补回来，@ 过的也标上；重复的不多存；关过再开不补', async () => {
   const b = await pc(); await b.open('dm', 'group', 'at'); assert.deepEqual(b.dws.did('chat message'), []); b.dws.set({ history: [old('h1', '断开时来的'), old('h2', '断开时 @ 的')], mentions: [old('h2', '断开时 @ 的')] }); b.dws.feed({ say: 'reconnecting' }); await b.is('dm', 'opening'); b.dws.feed({ say: 'connected' }); await b.is('dm', 'on')
@@ -33,3 +33,23 @@ test('全部删除：开关都关掉；收到的只有勾了才删；过期的�
   await b.ask('wipe.all', { agreed: true, personal: true }); assert.ok(!existsSync(inboxRoot())); assert.equal((await b.state()).personal, '')
 })
 test('登录快到期，提醒重新扫码；还早就不说', async () => { const b = await pc({ until: new Date(Date.now() + 4 * 86400000).toISOString() }), s = await until('提醒', async () => { const x = await b.state(); return x.issues.length && x }); assert.deepEqual([s.issues[0]!.source, s.issues[0]!.act], ['钉钉登录', 'login']); assert.match(s.issues[0]!.msg, /^\d+ 月 \d+ 日到期，请重新扫码登录$/); await b.close(); const c = await pc({ until: new Date(Date.now() + 20 * 86400000).toISOString() }); await quiet(500); assert.deepEqual((await c.state()).issues, []) })
+// ---------- 附件没取下来 ----------
+const DRIVE_ID = '9'.repeat(12), DRIVE = `> [一份 - 表](dingtalk://dingtalkclient/page/yunpan?route=previewDentry&amp;spaceId=77&amp;fileId=${DRIVE_ID}&amp;type=file)`, NO_NODE = { error: `指定的节点不存在或无权访问。dentryUuid: ${DRIVE_ID}&amp;type=file` }
+const asked = (b: Awaited<ReturnType<typeof pc>>): number => b.dws.did('chat +messages-mget').length, due = (): void => sql("UPDATE chores SET next=0 WHERE kind='file'"), OFF_DRIVE = '有 1 个钉盘文件没取下来，请到钉钉里看'
+test('钉盘文件的链接：只试一次，信里直接说没取下来，不说还没下载好', async () => {
+  const b = await pc({ lost: [NO_NODE] }, FAST); await b.open('dm', 'group'); b.dws.feed(say('o2o_all', DRIVE)); const m = await news(b, 1); assert.ok(m.body.includes(`（附件：${OFF_DRIVE}）`), m.body); assert.ok(!m.body.includes('还没下载好')); assert.equal(asked(b), 1)
+  assert.deepEqual([b.sql('SELECT files,drive FROM missed'), b.sql("SELECT * FROM chores WHERE kind='file'")], [[{ files: 0, drive: 1 }], []]); assert.match(b.logs(), /取附件：.*存下 0 个，1 个没下载成（钉盘文件 1 个，不再试）/); await b.close()
+})
+test('只成了一部分：信里列出到手的，也说少了几个；别的附件照旧再试，试完说没取下来', async () => {
+  const b = await pc({ files: { '表.xlsx': 'abc' }, lost: [NO_NODE, { error: '服务忙' }] }, FAST), text = `fileId: f1 mediaId=m2 ${DRIVE}`; await b.open('dm', 'group'); b.dws.feed(say('o2o_all', text)); const m = await news(b, 1); for (const w of ['表.xlsx，在本机', '还有 1 个没下载好', OFF_DRIVE]) assert.ok(m.body.includes(w), `${w}\n${m.body}`)
+  const id = String(b.sql('SELECT id FROM messages')[0]!.id); for (const n of [2, 3, 4]) { await until('上一次记完了', () => b.sql("SELECT tries FROM chores WHERE kind='file'")[0]?.tries === n - 1); due(); b.dws.feed(say('o2o_all', `再说一句 ${n}`)); await until(`第 ${n} 次`, () => asked(b) === n) } await until('不再试了', () => /取附件没成：[^\n]*不再试了/.test(b.logs()) && !b.sql("SELECT * FROM chores WHERE kind='file'").length)
+  const x = await openInbox(dirOf(), { name: ME.user_name, org: ME.corp_name }, { say: () => {}, hideId: () => {}, hideSecret: () => {} } as never); try { const r = x.find({ topic: 'chats', person: '', group: '', words: ['表'], from: 0, to: Date.now() + 1000, since: '', page: '', limit: 9 }).items.find((i) => i.id === id)!; const f = JSON.stringify(r.files); for (const w of ['表.xlsx', '有 1 个附件没取下来，请到钉钉里看', OFF_DRIVE]) assert.ok(f.includes(w), f); assert.ok(!f.includes('没下载好')) } finally { x.close() }
+  await b.close()
+})
+test('认的是钉盘的链接，不是编号的样子；整个没取成，照消息里写的数；后来取成了就不再说', async () => {
+  const x = await openInbox(dirOf(), { name: 'x', org: 'y' }, { say: () => {}, hideId: () => {}, hideSecret: () => {} } as never), put = (id: string, text: string): void => { x.save(say('o2o_all', text, { message_id: id })) }
+  try {
+    put('a', `mediaId=1&amp;type=file ${DRIVE}`); assert.deepEqual(x.miss('a', [{ error: '编号 1&amp;type=file 不行' }]), { files: 1, drive: 0 }); assert.deepEqual(x.miss('a', [NO_NODE]), { files: 0, drive: 1 }); assert.deepEqual(x.miss('a', null), { files: 1, drive: 1 }); assert.deepEqual(x.miss('a', []), { files: 0, drive: 0 }); assert.equal(x.count('missed'), 0)
+    put('b', DRIVE.replaceAll('&amp;', '&')); assert.deepEqual(x.miss('b', [{ error: '没说是哪个' }]), { files: 0, drive: 1 }); x.giveUp('b'); assert.deepEqual(x.all("SELECT files,drive FROM missed WHERE id='b'").map((r) => ({ ...r })), [{ files: 0, drive: 1 }]); put('c', 'fileId: f1'); x.giveUp('c'); assert.equal(x.all("SELECT files FROM missed WHERE id='c'")[0]!.files, 1)
+  } finally { x.close() }
+})

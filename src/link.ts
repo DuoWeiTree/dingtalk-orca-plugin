@@ -14,6 +14,7 @@ import { runStream, type Live, type Raw } from './dingtalk/stream'
 import { LIMIT_MINUTES, type Options } from './fields'
 import { createTurns, FALLBACK, type Ask, type TurnsState } from './filter/turns'
 import { explain, type Log } from './log'
+import type { Match } from './login'
 import { botFolder } from './orca/bots'
 import { chatGone, createDesk, isPaused } from './orca/desk'
 import { bodyOf, stripClosing, subjectOf, type Part } from './orca/mail'
@@ -35,10 +36,10 @@ export type LinkOptions = {
   /** 临时回复地址放机密存储，不写文件。 */
   hooks: { read(): Promise<string | null>; keep(v: string): Promise<void> }
   onChange(): void
-  /** 认出了主人，或者第一次知道主人叫什么。 */
-  onOwner(owner: NonNullable<Binding['owner']>): void
-  /** 还不知道主人是谁时问：这个人是不是登录着这台电脑钉钉的人。 */
-  isMe(corpId: string, staffId: string): Promise<boolean>
+  /** 认出了主人，或者第一次知道主人叫什么。null 是原来记的不是主人。was 是原来记的人员编号，没有就是空的。 */
+  onOwner(owner: Binding['owner'], was: string): void
+  /** 主人还没核对过时问：这个人是不是登录着这台电脑钉钉的人。 */
+  whois(corpId: string, staffId: string, careful: boolean): Promise<Match>
   /** 交信时 Orca 说这个 bot 暂停了。 */
   onPaused(): void
   /** 主人的名字还是占位的那个。 */
@@ -50,6 +51,8 @@ export type LinkOptions = {
 }
 const DAY = 86400000, MINUTE = 60000, OUTSIDE_EVERY = 10 * MINUTE
 const SORRY = '抱歉，刚才那句没处理成，请再发一次。', UNSURE = '刚才那句可能没处理成。过几分钟还没有回答的话，请再发一次。', PAUSED = '我现在暂停着，这句没有处理。暂停期间发来的都不会处理，等我恢复了请再发一次。', HALF = '刚才的回答可能没发全。没看到的话，请再问一次。', TOO_MANY = '消息有点多，先歇一会儿。这一句没有处理，请过几分钟再发。'
+/** 还没有主人时，私聊来的多半就是主人本人，说「不在服务范围内」会让人以为坏了。「要认主人」是面板上那一行写的字。 */
+const WHOSE = '我还没认出主人。您是主人的话，请到电脑上 Orca 的钉钉面板里，照「要认主人」的提示做一次。'
 /** 消息编号很长，日志里只写尾巴。 */
 const tail = (id: string): string => `消息 …${id.slice(-6)}`
 const wait = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms) })
@@ -139,23 +142,27 @@ export function createLink(o: LinkOptions) {
     const m = readMessage(d); if (typeof m === 'string') { log.say(`收到一条认不出的消息：${m}，类型 ${String(d.msgtype)}`); return }
     log.hideId(m.sender.staffId); log.hideId(m.sender.key); lastAt = Date.now(); if (m.robotCode && m.robotCode !== robotCode) { robotCode = m.robotCode; log.hideId(robotCode); save() }
     const entry = mayTalk(b, m.sender.staffId), to: To = { conv: m.conversationId, group: m.isGroup, staffId: m.sender.staffId }
-    log.say(`收到${tail(m.id)}，${m.isGroup ? '群里' : '单聊'}消息：${m.sender.name}（${entry.isOwner ? '主人' : entry.allowed ? '允许的人' : '不在范围内'}），类型 ${String(d.msgtype)}，${m.text.length} 字，附件 ${m.attach.length}，${m.quote ? '有引用，' : ''}路上 ${Date.now() - m.at}ms`)
+    log.say(`收到${tail(m.id)}，${m.isGroup ? '群里' : '单聊'}消息：${m.sender.name}（${!b.owner ? '还没认出主人' : entry.isOwner ? '主人' : entry.allowed ? '允许的人' : '不在范围内'}），类型 ${String(d.msgtype)}，${m.text.length} 字，附件 ${m.attach.length}，${m.quote ? '有引用，' : ''}路上 ${Date.now() - m.at}ms`)
     if (turns.seen(m.id)) { log.say(`${tail(m.id)}收过了，不再处理`); return }
-    if (b.owner && !asking) { take(m, to); return }
+    const ask = !m.isGroup && !b.owner?.sure
+    if (b.owner && !asking && !ask) { take(m, to); return }
     if (!b.owner && isCode(m, to)) return
-    asking++; asked = asked.then(async () => { if (!b.owner && !m.isGroup) await recognize(m) }).catch((e: unknown) => { log.say(`认主人时出错：${explain(e)}`) }).then(() => { asking--; if (halted) log.say(`${tail(m.id)}还没处理就停下了`); else take(m, to) }) // 查的时候又来的话排在后面，次序不乱
+    asking++; asked = asked.then(async () => { if (ask && !b.owner?.sure) await recognize(m) }).catch((e: unknown) => { log.say(`认主人时出错：${explain(e)}`) }).then(() => { asking--; if (halted) log.say(`${tail(m.id)}还没处理就停下了`); else take(m, to) }) // 查的时候又来的话排在后面，次序不乱
   }
   let asking = 0, asked: Promise<void> = Promise.resolve()
-  /** 手动连上的机器人：第一条私聊的公司和人，都和这台电脑登录着的一样，就是主人。有一样对不上就还用口令。 */
+  let vague = ''
+  /** 主人还没核对过：拿私聊的人和这台电脑的钉钉登录对。对上了就是主人，以后不再对；原来记的主人是同一家公司的别人，就不再当主人；分不出的，原来怎样还怎样。 */
   async function recognize(m: Incoming): Promise<void> {
-    log.hideId(m.sender.corpId); if (!m.sender.corpId || !m.sender.staffId) { log.say(`没法和钉钉登录对主人：消息里没有${m.sender.corpId ? '人员' : '公司'}编号`); return }
-    const yes = await o.isMe(m.sender.corpId, m.sender.staffId); if (halted || b.owner) return
-    if (!yes) { log.say('发消息的人和这台电脑的钉钉登录对不上，或者没登录，不当主人'); return }
-    binder.cancel(); code = null; b = { ...b, owner: { staffId: m.sender.staffId, name: m.sender.name || '没有名字', boundAt: new Date().toISOString() } }; log.say('公司和人都和这台电脑的钉钉登录一样，认出主人'); o.onOwner(b.owner!)
+    log.hideId(m.sender.corpId); const was = b.owner?.staffId ?? '', known = !!was && was === m.sender.staffId, r = await o.whois(m.sender.corpId, m.sender.staffId, known); if (halted || b.owner?.sure || (b.owner?.staffId ?? '') !== was) return
+    if (r.is === 'me') {
+      binder.cancel(); code = null; b = { ...b, owner: { staffId: m.sender.staffId, name: m.sender.name || '没有名字', boundAt: new Date().toISOString(), sure: true } }; log.say(`${r.why}，${known ? '原来记的主人没错' : was ? '认出主人，换掉原来记的那个人' : '认出主人'}`); o.onOwner(b.owner, was)
+    } else if (known && r.is === 'other') { b = { ...b, owner: null }; log.say(`原来记的主人不是用这台电脑的人（${r.why}），不再当主人，按同事对待`); o.onOwner(null, was) }
+    else if (!was) log.say(`${r.why}，不当主人`)
+    else if (known && vague !== r.why) { vague = r.why; log.say(`原来记的主人，这次核对不了（${r.why}），先照旧`) }
   }
   function take(m: Incoming, to: To): void {
     const entry = mayTalk(b, m.sender.staffId); if (!entry.allowed) { outsider(m, to, entry.reply); return }
-    if (entry.isOwner && o.unnamed(b.owner!.name) && m.sender.name) { b = { ...b, owner: { ...b.owner!, name: m.sender.name } }; o.onOwner(b.owner!) }
+    if (entry.isOwner && o.unnamed(b.owner!.name) && m.sender.name) { b = { ...b, owner: { ...b.owner!, name: m.sender.name } }; o.onOwner(b.owner, b.owner!.staffId) }
     if (!entry.isOwner && !b.access.list.some((p) => p.staffId === m.sender.staffId)) visitor(m) // 范围是「所有人」时，也能从这里把人加进名单
     keepHook(m.conversationId, m.webhook, m.expires)
     const quote = m.quote && history.find(m.quote, m.conversationId); if (quote) log.say(`引用的原文${quote.found ? '找到了' : '没找到'}：${quote.how}`)
@@ -170,19 +177,19 @@ export function createLink(o: LinkOptions) {
     if (r.kind === 'ignored' && !/^\s*绑定/.test(m.text)) return false
     keepHook(m.conversationId, m.webhook, m.expires)
     if (r.kind === 'ignored') { log.say(`认主人的口令没对上：${r.why}`); if (!m.isGroup) say(to, `没有认成：${r.why}。`, '认主人的结果'); return true }
-    code = null; b = { ...b, owner: r.owner }; log.say('口令对上了，认出主人'); o.onOwner(r.owner); say(to, '认出来了，您是主人。现在可以直接找我了。', '认主人的结果'); return true
+    code = null; b = { ...b, owner: r.owner }; log.say('口令对上了，认出主人'); o.onOwner(r.owner, ''); say(to, '认出来了，您是主人。现在可以直接找我了。', '认主人的结果'); return true
   }
   /** 记下来找过它、还不在名单里的人，面板上好加进名单。只记是谁，不记说了什么。 */
   function visitor(m: Incoming): void { if (m.sender.staffId) strangers = [{ staffId: m.sender.staffId, name: m.sender.name, at: Date.now() }, ...strangers.filter((x) => x.staffId !== m.sender.staffId)].slice(0, 20) }
-  /** 范围外的人：不交给 bot，不下载附件，不存他说的话。同一个人十分钟最多回一次。 */
+  /** 范围外的人：不交给 bot，不下载附件，不存他说的话。同一个人十分钟最多回一次。还没有主人时，私聊的换一句话；设了不回的，照样不回。 */
   function outsider(m: Incoming, to: To, text: string | null): void {
     if (m.isGroup && !m.mentionsMe) return
     if (m.sender.staffId) { visitor(m); save(); o.onChange() }
-    const key = JSON.stringify([m.conversationId, m.sender.key]), last = told.get(key) ?? 0
-    if (text === null) { log.say('不在范围内，照设置不回'); return }
-    if (Date.now() - last < OUTSIDE_EVERY) { log.say('不在范围内，十分钟内回过了，不再回'); return }
+    const lost = !b.owner && !m.isGroup, what = lost ? '还没认出主人' : '不在范围内', key = JSON.stringify([m.conversationId, m.sender.key, lost]), last = told.get(key) ?? 0
+    if (text === null) { log.say(`${what}，照设置不回`); return }
+    if (Date.now() - last < OUTSIDE_EVERY) { log.say(lost ? `${what}，没回，刚回过（十分钟内只回一次）` : `${what}，十分钟内回过了，不再回`); return }
     for (const [k, t] of told) if (Date.now() - t > OUTSIDE_EVERY) told.delete(k)
-    told.set(key, Date.now()); keepHook(m.conversationId, m.webhook, m.expires); say(to, text, '「不在范围内」')
+    told.set(key, Date.now()); keepHook(m.conversationId, m.webhook, m.expires); say(to, lost ? WHOSE : text, `「${what}」`)
   }
   // ---------- 附件 ----------
   const files = new Map<string, Promise<Part>>()

@@ -118,8 +118,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       const botName = f.bot?.name ?? f.b.bot!.name, had = links.get(id)
       if (had) { had.link.update({ binding: f.b, options, botName }); continue }
       try {
-        links.set(id, { key, link: createLink({ binding: f.b, clientSecret: f.secret, dir: path.join(home!.data, id), options, botName, log, hooks: { read: () => readHooks(orca, id), keep: (v) => keepHooks(orca, id, v) }, onChange: refresh, isMe: login.isMe, onPaused: () => { void lookAgain('交信时发现 bot 暂停了，') }, unnamed: (n) => n === SCANNER, saying: (t) => events.robotSays(t),
-          onOwner: (owner) => { inTurn(async () => { const { file, bindings } = load(); if (bindings.some((x) => x.id === id && (!x.owner || x.owner.staffId === owner.staffId))) { changeBinding(file, id, { owner }); await reload() } }).catch((e: unknown) => log.say(`主人没记下来：${explain(e)}`)) } }) })
+        links.set(id, { key, link: createLink({ binding: f.b, clientSecret: f.secret, dir: path.join(home!.data, id), options, botName, log, hooks: { read: () => readHooks(orca, id), keep: (v) => keepHooks(orca, id, v) }, onChange: refresh, whois: login.whois, onPaused: () => { void lookAgain('交信时发现 bot 暂停了，') }, unnamed: (n) => n === SCANNER, saying: (t) => events.robotSays(t),
+          onOwner: (owner, was) => { inTurn(async () => { const { file, bindings } = load(); if (bindings.some((x) => x.id === id && ((x.owner?.staffId ?? '') === was || (!!owner && x.owner?.staffId === owner.staffId)))) { changeBinding(file, id, { owner }); await reload() } }).catch((e: unknown) => log.say(`主人没记下来：${explain(e)}`)) } }) })
       } catch (e) { log.say(`「${botName}」开始不了收发：${explain(e)}`) }
     }
   }
@@ -202,13 +202,15 @@ export default function activate(orca: OrcaWorkerApi): void {
   const inTurn = <T>(job: () => Promise<T>): Promise<T> => { const p = line.then(job); line = p.catch(() => undefined); return p }
   const recheck = async (): Promise<void> => { try { await check() } catch (e) { log.say(`检查时出错：${explain(e)}`); show({ checking: false }) } }
   /** 界面上的每个操作：做完重新检查一遍；出错写日志，并告诉使用者。 */
-  const act = (what: string, job: () => Promise<Done>, then: () => Promise<void> = recheck): Promise<Done> => inTurn(async () => {
-    let done: Done
-    try { done = await job() } catch (e) { log.say(`${what}失败：${explain(e)}`); done = { ok: false, message: log.mask(`${what}没成功：${(e as Error).message}`) } }
-    log.say(`${what}：${done.message}`)
+  /** id：动的是哪个连接，日志里写上它的 bot，好几个连接时才分得清。 */
+  const act = (what: string, job: () => Promise<Done>, then: () => Promise<void> = recheck, id?: unknown): Promise<Done> => inTurn(async () => {
+    let done: Done; const whose = id === undefined ? '' : botOf(id)
+    try { done = await job() } catch (e) { log.say(`${whose}${what}失败：${explain(e)}`); done = { ok: false, message: log.mask(`${what}没成功：${(e as Error).message}`) } }
+    log.say(`${whose}${what}：${done.message}`)
     if (done.ok) await then()
     return done
   })
+  const botOf = (id: unknown): string => { try { const b = load().bindings.find((x) => x.id === id); return b?.bot ? `「${b.bot.name}」` : '' } catch (e) { log.say(`查不出动的是哪个连接：${explain(e)}`); return '' } }
   const no = (message: string): Done => ({ ok: false, message })
   const load = (): { file: string; bindings: Binding[]; options: Options } => {
     if (!home) throw new Error('保存设置的文件夹用不了')
@@ -223,8 +225,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     load()
     return await canKeep(orca) ? { bot } : { why: '系统密码库用不了，不能连接' }
   }
-  /** 把机器人接到 bot 上：先存密钥，再记设置。还是同一个 bot、机器人、主人，范围和名单照旧；别的都从「只有主人」重新开始，清掉了什么写在 note 里。 */
-  async function attach(bot: { id: string; name: string }, robot: Omit<Robot, 'userId'>, owner: Binding['owner']): Promise<Done & { note: string }> {
+  /** 把机器人接到 bot 上：先存密钥，再记设置。owner 是核对过的主人，null 是这次没认出来，同一个机器人的话原来是谁还是谁。还是同一个 bot、机器人、主人，范围和名单照旧；别的都从「只有主人」重新开始，清掉了什么写在 note 里。 */
+  async function attach(bot: { id: string; name: string }, robot: Omit<Robot, 'userId' | 'corpId'>, owner: Binding['owner']): Promise<Done & { note: string }> {
     const { file, bindings, options } = load(), same = bindings.find((b) => b.robot?.clientId === robot.clientId), old = bindings.find((b) => b.bot?.id === bot.id)
     if (same?.bot && same.bot.id !== bot.id) return { ...no(`该机器人已连在另一个 bot「${same.bot.name}」上，请改选其他机器人`), note: '' }
     const b = same ?? old ?? newBinding(), at = new Date().toISOString()
@@ -232,7 +234,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const lost = old && !untouched ? [old.access.list.length ? '名单已清空' : '', old.access.who !== 'owner' ? '只有主人能找它' : ''].filter(Boolean) : [], note = lost.length ? [same === old ? '主人换了' : '换了机器人', ...lost].join('，') : ''
     if (!same && old) await forget(old.id, options.orcaCli) // 换了机器人，以前的聊天和记录都对不上了
     await keepSecret(orca, b.id, robot.clientSecret)
-    changeBinding(file, b.id, { robot: { clientId: robot.clientId, ...(robot.name && { name: robot.name }) }, bot: { id: bot.id, name: bot.name }, ...(!samePerson && { owner }), ...(!untouched && { access: { who: ACCESS_DEFAULTS.who, ...(!samePerson && { list: [] }) }, confirmed: { botId: bot.id, who: ACCESS_DEFAULTS.who, at } }) }) // 换了机器人，可能换了组织，主人和名单都要重来
+    changeBinding(file, b.id, { robot: { clientId: robot.clientId, ...(robot.name && { name: robot.name }) }, bot: { id: bot.id, name: bot.name }, ...(!samePerson ? { owner } : owner && { owner: { ...same.owner!, sure: true } }), ...(!untouched && { access: { who: ACCESS_DEFAULTS.who, ...(!samePerson && { list: [] }) }, confirmed: { botId: bot.id, who: ACCESS_DEFAULTS.who, at } }) }) // 换了机器人，可能换了组织，主人和名单都要重来
     if (old && old.id !== b.id) { removeBinding(file, old.id); await clearSecret(orca, old.id); await forget(old.id, options.orcaCli) }
     const was = old && old.robot?.clientId !== robot.clientId ? `，换掉了原来的「${robotName(old)}」` : same ? '，还是原来那个机器人' : ''
     return { ok: true, message: `「${bot.name}」已经连上钉钉机器人${robot.name ? `「${robot.name}」` : ''}${was}${note && `。${note}`}`, note }
@@ -259,9 +261,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     let note = '', status: Scan['status'] = end.status, message = end.status === 'ERROR' ? end.why : end.status === 'FAIL' ? '钉钉没有建成这个机器人，也没说原因' : ''
     if (end.status === 'EXPIRED' && last === 'APPROVING') { status = 'FAIL'; message = '等审批超时了，请先问问管理员批了没有' }
     if (end.status === 'SUCCESS') {
-      if (end.robot.userId === '') log.say('扫码结果里没有扫码人的 ID，主人要另外认')
       try {
-        const done = await attach({ id: p.botId, name: p.botName }, end.robot, end.robot.userId ? { staffId: end.robot.userId, name: SCANNER, boundAt: new Date().toISOString() } : null)
+        // 扫码的可能是来帮忙的管理员，不能谁扫的谁就是主人：和这台电脑的钉钉登录对得上才直接认，别的等主人私聊机器人时再认
+        const { corpId, userId, clientId, clientSecret, name } = end.robot, r = await login.whois(corpId, userId, true), yes = r.is === 'me'; named(p.botName).say(`扫码的人是不是主人：${r.why}，${yes ? '直接认作主人' : '先不当主人，等主人私聊机器人时再认'}`)
+        const done = await attach({ id: p.botId, name: p.botName }, { clientId, clientSecret, name }, yes ? { staffId: userId, name: SCANNER, boundAt: new Date().toISOString(), sure: true } : null)
         message = done.message; note = done.note; if (!done.ok) status = 'ERROR'
       } catch (e) { log.say(`机器人建好了，但没存下来：${explain(e)}`); status = 'ERROR'; message = log.mask(`机器人已经在钉钉建好，但这台电脑没存下来（${(e as Error).message}）。处理好以后，可以再扫一次，多出来的那个到钉钉开发者后台删掉`) }
     }
@@ -358,20 +361,20 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (ask && input.agreed !== true) return no('放宽要先确认')
       changeBinding(file, b.id, { access: { who, files, outside, reply }, ...(!same && { confirmed: { botId: b.bot.id, who, at: new Date().toISOString() } }) })
       return { ok: true, message: who === was.who ? '已保存' : `已改为「${WHO[who]}」` }
-    }, reload),
+    }, reload, input?.id),
     'person.add': (input) => act('加进名单', async () => {
       const { file, b } = connection(input?.id), p = links.get(b.id)?.link.status().strangers.find((x) => keyFor(x.staffId) === input.key); if (!p) return no('没找到这个人，请对方再发一句话给机器人')
       if (!b.access.list.some((x) => x.staffId === p.staffId)) changeBinding(file, b.id, { access: { list: [...b.access.list, { staffId: p.staffId, name: p.name }] } })
       return { ok: true, message: `已将「${p.name}」加入名单` }
-    }, reload),
+    }, reload, input?.id),
     'person.remove': (input) => act('移出名单', async () => {
       const { file, b } = connection(input?.id), p = b.access.list.find((x) => keyFor(x.staffId) === input.key); if (!p) return no('名单里没有这个人')
       changeBinding(file, b.id, { access: { list: b.access.list.filter((x) => x !== p) } }); return { ok: true, message: `已将「${p.name}」移出名单` }
-    }, reload),
+    }, reload, input?.id),
     'owner.code': (input) => act('要认主人的口令', async () => {
       const { b } = connection(input?.id), link = links.get(b.id)?.link; if (b.owner) return no('已经知道主人是谁了')
       if (!link) return no('这个连接还没在收消息，请先处理好它的问题'); link.ask(); return { ok: true, message: '口令好了' }
-    }, async () => compose()),
+    }, async () => compose(), input?.id),
     'issues.clear': () => act('清空已恢复', async () => { issues.clear(); return { ok: true, message: '已清空已恢复记录' } }, async () => compose()),
     'event.set': (input) => (isKind(input?.id) && typeof input.on === 'boolean' ? Promise.resolve(events.set(input.id, input.on)).finally(place) : Promise.resolve(no('没有这个开关'))),
     /** 全部删掉，像刚装上一样。只删自己的那几样，不动文件夹里别的东西。 */

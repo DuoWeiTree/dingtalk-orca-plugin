@@ -4,6 +4,8 @@ import type { Options } from './fields'
 import { explain, span, type Log } from './log'
 import type { Done, Login, LoginStep } from './protocol'
 import { qrPath } from './qr'
+/** 拿一个人和这台电脑的钉钉登录对，对出来怎样，why 写进日志。 */
+export type Match = { is: 'me' | 'other' | 'unknown'; why: string }
 export type Who = { corpId: string; userId: string; name: string; org: string }
 type Status = { authenticated?: boolean; refresh_token_valid?: boolean; reason?: string; corp_id?: string; corp_name?: string; user_id?: string; user_name?: string; refresh_expires_at?: string }
 /** dws 最多只等这么久，不管二维码自己写着多久有效。 */
@@ -124,11 +126,13 @@ export function createLogin(o: { options: () => Options; log: Log; changed: (l: 
       cancel('要退出登录'); await fresh(); const cli = findDws(o.options().dwsCli); if (!cli || !me) return { ok: false, message: '现在没有登录' }
       const bad = await out(cli, me); show({ step: null }); return bad ? { ok: false, message: log.mask(`没退成：${bad.message}`) } : { ok: true, message: '已退出当前钉钉账号' }
     },
-    /** 这个人是不是登录着的人：公司和人都要对上。先和记着的比，对得上再现查一次，免得刚退出了还认。 */
-    async isMe(corpId: string, staffId: string): Promise<boolean> {
-      const match = (): boolean => !!corpId && !!staffId && me?.corpId === corpId && me.userId === staffId
-      if (now.checked && !match()) return false
-      return await fresh() && match()
+    /** 这个人是不是登录着的人：公司和人都要对上。me 是；other 是同一家公司的别人；unknown 分不出，不许猜。
+     *  说是之前总要现查一次，免得刚退出了还认；careful：说不是之前也现查。 */
+    async whois(corpId: string, staffId: string, careful = false): Promise<Match> {
+      if (!corpId || !staffId) return { is: 'unknown', why: `钉钉没给${corpId ? '人员' : '公司'}编号` }
+      const judge = (): Match => (!me ? { is: 'unknown', why: '这台电脑没有登录钉钉' } : me.corpId !== corpId ? { is: 'unknown', why: '公司和这台电脑的钉钉登录不一样' } : me.userId !== staffId ? { is: 'other', why: '公司一样，人不是登录着的那个' } : { is: 'me', why: '公司和人都和这台电脑的钉钉登录一样' })
+      if (now.checked && !careful && judge().is !== 'me') return judge()
+      return await fresh() ? judge() : { is: 'unknown', why: '这次没查清钉钉登录' }
     },
     stop(): void { cancel('插件要停了'); dead = true }
   }

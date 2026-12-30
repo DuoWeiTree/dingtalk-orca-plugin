@@ -3,6 +3,7 @@ import { assert } from 'orca/testing'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Login, State } from '../src/protocol'
+import { COLLEAGUE } from '../src/orca/mail'
 import { readFailure, readLink, readPage, readPlace, readWebFailure } from '../src/login'
 import { B, box, quiet, test, until } from './box'
 import { BACK, CODE, fakeDws, fakeMirror, ME, OTHER, PAGE, type Plan } from './dws'
@@ -82,4 +83,38 @@ test('有一样对不上就不认：公司不同、人不同、没给公司、�
   for (const x of tries) { b.push('你好', { ...x, conversationId: `c${++n}` }); await b.said(n) } assert.equal(b.config().bindings[0].owner, null)
   b.dws.set({ in: [] }); b.push('你好', { ...SAY, conversationId: 'c9' }); await b.said(++n); assert.equal(b.config().bindings[0].owner, null); assert.deepEqual(b.sent(), [])
   await b.ask('owner.code', { id: 'x1' }); b.push((await b.live())!.code!.code, SAY); await until('口令认主人', () => b.config().bindings[0].owner?.staffId === ME.user_id)
+})
+// ---------- 谁是主人 ----------
+const EVERY = { access: { who: 'everyone', list: [{ staffId: 'staff-000222', name: '乙' }] }, confirmed: { botId: 'b1', who: 'everyone', at: 'x' } }, HELPER = 'staff-000333', LEGACY = { staffId: HELPER, name: '帮忙的人', boundAt: 'x' }
+test('还没认出主人时，谁来说话都按同事对待，带着那段提醒；群里、私聊都一样', async () => {
+  const b = await pc({ in: [ME] }, {}, [B('x1', CLIENT, 'b1', { owner: null, ...EVERY })]); await b.is('认出来', (l) => l.who); let n = 0
+  for (const x of [{ senderCorpId: ME.corp_id, senderStaffId: HELPER }, { senderCorpId: 'corp-else', senderStaffId: ME.user_id }, { senderStaffId: ME.user_id }, { senderCorpId: ME.corp_id, senderStaffId: ME.user_id, conversationType: '2', isInAtList: true }]) {
+    b.push('帮我看看。', { ...x, conversationId: `c${++n}` }); const s = await b.letter(n); assert.ok(/不是主人/.test(s.body) && s.body.includes(COLLEAGUE) && !s.body.includes('是主人本人'), s.body)
+  } assert.equal(b.config().bindings[0].owner, null); clean(b)
+})
+test('以前扫码记下的主人，核对一次：是同一家公司的别人就按同事对待；用这台电脑的人来说话就认作主人；范围和名单不动；以后不再变', async () => {
+  const b = await pc({ in: [ME] }, {}, [B('x1', CLIENT, 'b1', { owner: LEGACY, ...EVERY })]), one = () => b.config().bindings[0]; await b.is('认出来', (l) => l.who); b.push('是我扫的码。', { senderCorpId: ME.corp_id, senderStaffId: HELPER }); const s = await b.letter(); assert.ok(s.body.includes(COLLEAGUE), s.body); await until('不当主人了', () => !one().owner); assert.match(b.logs(), /原来记的主人不是用这台电脑的人/)
+  b.push('现在是我。', { ...SAY, conversationId: 'c2' }); const t = await b.letter(2); assert.match(t.body, /是主人本人/); await until('记下', () => one().owner?.sure); assert.deepEqual([one().owner.staffId, one().access], [ME.user_id, EVERY.access])
+  b.dws.set({ in: [{ ...ME, user_id: HELPER }] }); b.push('我登录了一下。', { senderCorpId: ME.corp_id, senderStaffId: HELPER, conversationId: 'c3' }); assert.ok((await b.letter(3)).body.includes(COLLEAGUE)); assert.equal(one().owner.staffId, ME.user_id); clean(b)
+})
+test('以前记下的主人：换成真正的主人；本来就对的只记一笔；公司不一样、没登录的分不出，先不动', async () => {
+  const a = await pc({ in: [ME] }, {}, [B('x1', CLIENT, 'b1', { owner: LEGACY })]); await a.is('认出来', (l) => l.who); a.push('是我。', SAY); assert.match((await a.letter()).body, /是主人本人/); await until('换了', () => a.config().bindings[0].owner.staffId === ME.user_id); assert.match(a.logs(), /换掉原来记的那个人/); await a.close()
+  const same = { staffId: ME.user_id, name: '小测', boundAt: 'x' }, c = await pc({ in: [ME] }, {}, [B('x1', CLIENT, 'b1', { owner: same })]); await c.is('认出来', (l) => l.who); c.push('是我。', SAY); await until('记一笔', () => c.config().bindings[0].owner.sure); assert.match((await c.letter()).body, /是主人本人/); await c.close()
+  for (const [who, x] of [[[ME], { senderCorpId: 'corp-else' }], [[], { senderCorpId: ME.corp_id }]] as const) { const d = await pc({ in: [...who] }, {}, [B('x1', CLIENT, 'b1', { owner: LEGACY })]); await d.is('查过了', (l) => l.checked); d.push('是我扫的码。', { ...x, senderStaffId: HELPER }); assert.match((await d.letter()).body, /是主人本人/); assert.deepEqual(d.config().bindings[0].owner, LEGACY); assert.match(d.logs(), /这次核对不了（.*），先照旧/); await d.close() }
+})
+const ASIDE = /^我还没认出主人。您是主人的话，请到电脑上 Orca 的钉钉面板里，照「要认主人」的提示做一次。$/, OUT = /不在我的服务范围内/, bare = (o = {}) => pc({}, {}, [B('x1', CLIENT, 'b1', { owner: null, ...o })])
+test('还没有主人：私聊来的回「还没认出主人」，同一个人十分钟只回一次；群里还是原来那句；认出主人以后，别人来问也是原来那句', async () => {
+  const b = await bare(); b.push('你好', { conversationId: 'c1' }); assert.match((await b.said()).text, ASIDE); b.push('在吗', { conversationId: 'c1' }); await until('没再回', () => /还没认出主人，没回，刚回过/.test(b.logs())); assert.equal(b.d.said.length, 1)
+  b.push('你好', { conversationId: 'g1', conversationType: '2', isInAtList: true }); assert.match((await b.said(2)).text, OUT); const other = { conversationId: 'c2', senderStaffId: HELPER, senderId: 'raw-2' }; b.push('你好', other); assert.match((await b.said(3)).text, ASIDE)
+  await b.ask('owner.code', { id: 'x1' }); b.push((await b.live())!.code!.code, { conversationId: 'c1' }); assert.match((await b.said(4)).text, /您是主人/); b.push('你好', other); assert.match((await b.said(5)).text, OUT); assert.deepEqual(b.sent(), [])
+})
+test('还没有主人时发口令：刚回过那一句也不挡着，对的照旧认', async () => {
+  const b = await bare(); b.push('你好'); assert.match((await b.said()).text, ASIDE); await b.ask('owner.code', { id: 'x1' }); b.push((await b.live())!.code!.code); assert.match((await b.said(2)).text, /认出来了，您是主人/); await until('记下主人', () => b.config().bindings[0].owner?.sure)
+})
+test('还没有主人时发错口令：照旧说没有认成，不说那一句', async () => {
+  const b = await bare(); await b.ask('owner.code', { id: 'x1' }); b.push('绑定-AAAAAAAA'); assert.match((await b.said()).text, /^没有认成：口令不对。$/); await quiet(300); assert.equal(b.d.said.length, 1); assert.equal(b.config().bindings[0].owner, null)
+})
+test('设了「不回」：没有主人时也不回；原来记着主人、只是没核对过的，还是原来那句', async () => {
+  const b = await bare({ access: { who: 'owner', outside: 'silent' } }); b.push('你好'); await until('照设置', () => /还没认出主人，照设置不回/.test(b.logs())); assert.deepEqual(b.d.said, []); await b.close()
+  const c = await bare({ owner: LEGACY }); c.push('你好'); assert.match((await c.said()).text, OUT)
 })

@@ -1,4 +1,5 @@
 // 插件为什么重启：每次启动记一笔（Orca 的进程号、插件文件的样子），下次启动时和上一次比。
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { explain } from './log'
@@ -7,17 +8,28 @@ type Files = Record<string, string>
 /** dir：插件从哪个文件夹载入。换了文件夹，逐个比文件没有意义。 */
 type Run = { dir?: string; at: number; orca: number; files: Files; stopped: number; crash: string }
 const SKIP = new Set(['.git', '.orca', 'node_modules']), MANY = 5000
-/** 每个文件的大小和修改时间。Orca 看着整个文件夹，任何文件变了都会重启插件。 */
+/** 每个文件的大小、修改时间、内容的指纹。Orca 看着整个文件夹，任何文件变了都会重启插件。只看时间分不出「改了」和「重新装了一遍」。 */
 export function snapshot(root: string): Files {
   const out: Files = {}; let n = 0
-  const walk = (dir: string): void => { for (const e of readdirSync(dir, { withFileTypes: true })) { if (SKIP.has(e.name) || n >= MANY) continue; const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (e.isFile()) { n++; const s = statSync(f); out[path.relative(root, f)] = `${s.size}-${Math.round(s.mtimeMs)}` } } }
+  const walk = (dir: string): void => { for (const e of readdirSync(dir, { withFileTypes: true })) { if (SKIP.has(e.name) || n >= MANY) continue; const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (e.isFile()) { n++; const s = statSync(f); out[path.relative(root, f)] = `${s.size}-${Math.round(s.mtimeMs)}-${createHash('sha1').update(readFileSync(f)).digest('hex').slice(0, 12)}` } } }
   walk(root); return out
 }
-const diff = (a: Files, b: Files): string[] => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k])
+/** 比两次的文件。0.3.3 和以前没记内容，大小一样时说不准改没改，算 unsure。 */
+function compare(a: Files, b: Files): string {
+  const changed: string[] = []; let same = 0, moved = 0, unsure = 0
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const x = a[k], y = b[k]; if (x === y) { same++; continue }
+    const [size, time, sum] = (x ?? '').split('-'), [size2, time2, sum2] = (y ?? '').split('-')
+    if (!x || !y || size !== size2 || (sum && sum2 && sum !== sum2)) changed.push(k); else if (time === time2) same++; else if (sum && sum2) moved++; else unsure++
+  }
+  const again = !same && moved + unsure > 0 // 一个没动的都没有：整个文件夹重新放过
+  if (changed.length) return `插件的文件改了 ${changed.length} 个：${changed.slice(0, 3).join('、')}${changed.length > 3 ? ' 等' : ''}${again ? '，别的也都重新放过，像是装了另一版' : ''}`
+  if (!moved && !unsure) return ''
+  return again ? `插件的文件全都重新放过，${unsure ? '大小没变' : '内容没变'}，像是重新装的` : `插件有 ${moved + unsure} 个文件重新存过，${unsure ? '大小没变，内容变没变看不出来' : '内容没变'}`
+}
 export function whyStarted(old: Run | null, now: Pick<Run, 'dir' | 'at' | 'orca' | 'files'>): string {
   if (!old) return '没有上次的记录，当作第一次启动'
-  const changed = diff(old.files, now.files), sec = old.stopped ? Math.max(0, Math.round((now.at - old.stopped) / 1000)) : 0
-  const files = changed.length ? `插件的文件改了 ${changed.length} 个：${changed.slice(0, 3).join('、')}${changed.length > 3 ? ' 等' : ''}` : ''
+  const files = compare(old.files, now.files), sec = old.stopped ? Math.max(0, Math.round((now.at - old.stopped) / 1000)) : 0
   const end = old.stopped ? `上次是正常停下的，隔了 ${sec} 秒` : '上次没有正常停下'
   const moved = old.dir && now.dir && old.dir !== now.dir ? `插件换了一个文件夹：从 ${old.dir} 换到 ${now.dir}` : ''
   if (old.crash) return `上次插件自己出错退出了：${old.crash}${(moved || files) && `；${moved || files}`}`

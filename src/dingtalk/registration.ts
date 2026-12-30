@@ -8,7 +8,7 @@ export type Status = Middle | 'SUCCESS' | 'FAIL' | 'EXPIRED' | 'CANCELLED' | 'ER
 export const isMiddle = (s: string): s is Middle => (MIDDLE as readonly string[]).includes(s)
 /** deviceCode 能换出机器人的密钥，按密钥对待：不写日志、不给面板、用完就扔。 */
 export type Ticket = { deviceCode: string; url: string; expiresAt: number; intervalMs: number }
-export type Robot = { clientId: string; clientSecret: string; userId: string; name: string }
+export type Robot = { clientId: string; clientSecret: string; userId: string; /** 扫码的人在哪家公司，没给就是空的。 */ corpId: string; name: string }
 export type End = { status: 'SUCCESS'; robot: Robot } | { status: 'FAIL' | 'EXPIRED' | 'CANCELLED' } | { status: 'ERROR'; why: string }
 export const NAME_MAX = 64
 type Rec = Record<string, unknown>
@@ -75,7 +75,7 @@ export async function waitScan(base: string, t: Ticket, onStatus: (s: Middle | n
     if (s === 'FAIL') return { status: Date.now() >= t.expiresAt - t.intervalMs ? 'EXPIRED' : 'FAIL' } // 过期后钉钉也会回 FAIL
     if (s === 'EXPIRED') return { status: s }
     const clientId = str(b.client_id), clientSecret = str(b.client_secret); log.hideSecret(clientSecret); log.hideId(clientId); log.hideId(str(b.user_id)); log.hideId(str(b.corp_id))
-    if (s === 'SUCCESS' && clientId && clientSecret) return { status: 'SUCCESS', robot: { clientId, clientSecret, userId: str(b.user_id), name: str(b.robot_name) } }
+    if (s === 'SUCCESS' && clientId && clientSecret) return { status: 'SUCCESS', robot: { clientId, clientSecret, userId: str(b.user_id), corpId: str(b.corp_id), name: str(b.robot_name) } }
     log.say(`扫码 poll 的结果看不懂：status=${s.slice(0, 40)}，有 client_id ${!!clientId}，有 client_secret ${!!clientSecret}`)
     return { status: 'ERROR', why: s === 'SUCCESS' ? '钉钉说建好了，但没给凭据' : '钉钉的回答看不懂' }
   }

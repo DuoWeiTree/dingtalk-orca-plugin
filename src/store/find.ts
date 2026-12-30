@@ -28,6 +28,13 @@ const cut = (s: string, max = TEXT_MAX): string => { const c = [...s]; return c.
 const plain = (s: string): string => (/<\/?(p|div|br|span|table|html|body)\b/i.test(s) ? s.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '').replace(/<br\s*\/?>|<\/(p|div|tr|li)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\n\s*\n+/g, '\n').trim() : s)
 /** 给 bot 看的一段字：去掉凭证，太长的截短。 */
 export const say = (s: unknown): string => (typeof s === 'string' ? hide(cut(plain(s))) : '')
+/** 这条消息里没到手的附件，一句一种。got：到手了几个。还会再试的说「还没下载好」，不再试的说「没取下来」。 */
+export function absent(db: DatabaseSync, id: string, got: number): string[] {
+  const m = db.prepare('SELECT files, drive FROM missed WHERE id=?').get(id) as { files: number; drive: number } | undefined, again = !!db.prepare("SELECT 1 FROM chores WHERE kind='file' AND id=?").get(id), out: string[] = []
+  if (again && !m) { if (!got) out.push(NOT_YET) } else if (m?.files) out.push(!again ? `有 ${m.files} 个附件没取下来，请到钉钉里看` : got || m.drive ? `还有 ${m.files} 个没下载好` : NOT_YET)
+  if (m?.drive) out.push(`有 ${m.drive} 个钉盘文件没取下来，请到钉钉里看`); return out
+}
+const NOT_YET = '还没下载好'
 /** 详情照原样给，只去掉空的、凭证和太长的。 */
 function slim(v: unknown): unknown {
   if (typeof v === 'string') return say(v); if (Array.isArray(v)) return v.map(slim); if (!v || typeof v !== 'object') return v
@@ -70,8 +77,8 @@ export function find(db: DatabaseSync, dir: string, q: Ask): Found {
   function show(r: Rec): Rec {
     const at = when(r.at), brief = (x: unknown): unknown => { const y = parse(x), f = (m: Rec): Rec => tidy({ who: m.sender, time: m.create_time, text: say(m.content) }); return Array.isArray(y) ? y.slice(0, 50).map((m) => f(m as Rec)) : y ? f(y as Rec) : undefined }
     if (q.topic === 'chats') {
-      const files = all('SELECT name, file, size FROM attachments WHERE message_id=?', r.id as string).map((f) => (f.file ? { name: f.name, path: path.join(dir, String(f.file)) } : { name: f.name, note: '太大，没有下载' })), wait = one("SELECT 1 x FROM chores WHERE kind='file' AND id=?", r.id as string).x
-      return tidy({ time: at, chat: chat(r.conversation_id), who: r.sender, text: say(r.text), at_me: r.at_me ? true : undefined, quoted: brief(r.quoted), forwarded: brief(r.forwarded), files: files.length ? files : wait ? '附件还没下载好' : undefined, chat_id: r.conversation_id, id: r.id })
+      const files = all('SELECT name, file, size FROM attachments WHERE message_id=?', r.id as string).map((f) => (f.file ? { name: f.name, path: path.join(dir, String(f.file)) } : { name: f.name, note: '太大，没有下载' })), no = absent(db, r.id as string, files.length)
+      return tidy({ time: at, chat: chat(r.conversation_id), who: r.sender, text: say(r.text), at_me: r.at_me ? true : undefined, quoted: brief(r.quoted), forwarded: brief(r.forwarded), files: files.length || (no.length && no[0] !== NOT_YET) ? [...files, ...no.map((note) => ({ note }))] : no.length ? `附件${NOT_YET}` : undefined, chat_id: r.conversation_id, id: r.id })
     }
     if (q.topic === 'mails') return tidy({ time: at, mailbox: r.email, subject: say(r.subject), detail: slim(parse(r.detail)) ?? '正文还没取到', id: r.id })
     if (q.topic === 'schedules') return tidy({ changed: at, title: say(r.title), cancelled: r.change === 'eventCancelled' ? true : undefined, detail: slim(parse(r.detail)), id: r.id })
