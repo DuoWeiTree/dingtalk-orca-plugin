@@ -1,9 +1,9 @@
-// 本人的事件。默认不收；选了副驾驶或者全自动、再选一个 bot 才收：八种都开，每种可以单独关。收到的先存下，再由 pilot.ts 交给 bot。
-// 收的事交给 dws。没开过的一种开一个；以前开成过的，启动时合在一个里开，省内存。它不补断开期间的，聊天由这里去翻记录补。
-import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
+// 本人的事件，登录着的一家公司一份，几家一起管的事在 companies.ts。默认不收；选了副驾驶或者全自动、再选一个 bot 才收：八种都开，每种可以单独关。收到的先存下，再由 pilot.ts 交给 bot。
+// 收的事交给 dws，能合在一个里就合：每个要占几十 MB。它不补断开期间的，聊天由这里去翻记录补。
+import { mkdirSync, realpathSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import { authSays, DENIED, errorOf, how, type Ran, reason, runDws } from './dws'
-import type { SendResult, To } from './auto'
+import { authSays, DENIED, errorOf, how, nativeDws, type Ran, reason, runDws } from './dws'
+import type { SendResult, Sent, To } from './auto'
 import { DEFAULTS, type Options } from './fields'
 import type { Trouble } from './issues'
 import { listen, type Ended, type Listener } from './listen'
@@ -16,7 +16,7 @@ import { createPilot, type Own } from './pilot'
 import { clock, MINUTE, offline, plan, SPENT, type Miss } from './retry'
 import type { Bot } from './orca/bots'
 import type { Topic } from './store/find'
-import { beijing, fromBeijing, hasInbox, inboxDir, inboxRoot, openInbox, switchOff, type Chore, type Inbox, type Rec } from './store/inbox'
+import { beijing, fromBeijing, hasInbox, inboxDir, openInbox, type Chore, type Inbox, type Msg, type Rec } from './store/inbox'
 export type Account = { corpId: string; userId: string; name: string; org: string }
 export const KINDS = {
   dm: { name: '私聊消息', keys: ['user_im_message_receive_o2o_all'] }, group: { name: '群消息', keys: ['user_im_message_receive_group_all'] }, at: { name: '@我的消息', keys: ['user_im_message_receive_at'] },
@@ -25,10 +25,13 @@ export const KINDS = {
   todo: { name: '待办', keys: ['create', 'update', 'delete'].map((k) => `user_todo_task_${k}`) }, video: { name: '会议', keys: ['started', 'member_joined', 'ended', 'invited'].map((k) => `user_meeting_${k}`) }
 }
 export type Kind = keyof typeof KINDS
-const ALL = Object.keys(KINDS) as Kind[], CHAT: Kind[] = ['dm', 'group', 'at'], BOTH: Kind[] = ['dm', 'group'], kindOf = (key: string): Kind | undefined => ALL.find((k) => KINDS[k].keys.includes(key))
+export const ALL = Object.keys(KINDS) as Kind[]
+const CHAT: Kind[] = ['dm', 'group', 'at'], BOTH: Kind[] = ['dm', 'group'], kindOf = (key: string): Kind | undefined => ALL.find((k) => KINDS[k].keys.includes(key))
 /** bot 来查的每一类，靠哪个开关收。 */
 const FROM: Record<Topic, Kind> = { chats: 'dm', mails: 'mail', schedules: 'calendar', approvals: 'stamp', todos: 'todo', meetings: 'video' }
 export const isKind = (v: unknown): v is Kind => typeof v === 'string' && Object.hasOwn(KINDS, v)
+/** 0.3.4 和以前查邮箱时读错了地方，有邮箱也当成没有，开关就退回关了。邮件关着、又从来没开成过、别的有开着的，就当是这样，不算主人关掉的。get 是读那个账号记着的一项。 */
+export const misread = (get: (k: string) => string | undefined): boolean => { const k = get('kinds'); return !!k && k !== '-' && !k.split(',').includes('mail') && get('ok.mail') !== '1' && !get('last.mail') }
 export const NOTHING: EventRow[] = ALL.map((id) => ({ id, status: 'off', on: false, why: '', lastAt: 0 }))
 const TAKEN = '这台电脑上另一个程序已经在收', OFFLINE = '连不上钉钉', AGAIN = '，会自动再试'
 /** 断开后往前多翻几分钟：断了不会马上知道。最多补这么多天。 */
@@ -36,6 +39,8 @@ const TAKEN = '这台电脑上另一个程序已经在收', OFFLINE = '连不上
 const UNSURE = '还没认准哪些消息是你自己发的'
 const OVERLAP = 3 * MINUTE, FILL_DAYS = 7, DAY = 86400000
 /** 收着收着自己退出了，隔多久再开。连续好着 10 分钟就从头算。 */
+/** 分开开着的，都稳了多久以后合起来；看到别的监听程序，最多等它多久退干净。 */
+const GLUE = 2000, RIVAL_WAIT = 2000
 const DROPS = [1000, MINUTE / 2, 5 * MINUTE, 30 * MINUTE]
 /** 没开成。hold：不再自动试，等人点；conflict：等另一个程序停了再开。 */
 type Fail = { why: string; hold: boolean; conflict: boolean; clear: number }
@@ -47,7 +52,10 @@ export const MODE_NAMES: Record<Mode, string> = { off: '默认', copilot: '副�
 export const isMode = (v: unknown): v is Mode => typeof v === 'string' && Object.hasOwn(MODE_NAMES, v)
 /** 该监听却没在办事的原因。paused：bot 暂停了，事件照收，先攒着；gone：bot 没了，已经停了；choose：从上一版升级来的，还没选过 bot，n 是原来开着几种；auth、denied：钉钉要先授权、公司不让，发不了，事件照收，只提醒。 */
 export type Halt = { why: 'paused' | 'gone' | 'choose' | 'auth' | 'denied' | 'self'; mode: Mode; name: string; n: number }
-export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void }) {
+/** 照这个来收：哪种模式、交给哪个 bot。 */
+export type Plan = { mode: 'copilot' | 'auto'; bot: { id: string; name: string } }
+export type Events = ReturnType<typeof createEvents>
+export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void; /** 登录还能不能用。 */ usable: () => boolean; /** 整台电脑上主人关掉的那几种。 */ shut: () => Kind[]; /** 选的 bot 没了。 */ gone: () => void; /** 登录着几家时是这一家的叫法，只有一家就是空的。 */ org: () => string; /** 别家已经存了同一条没有，是的话返回原因。 */ twin: (m: Msg) => string; /** 写给 bot 看的「公司:人」，它用 dws 时照着写。写不了就是空的。 */ profile: () => string; /** 插件从别家的登录替主人发出去的：同一个单聊两家都查得到，不能当成别人发的。 */ sentElsewhere: () => Sent[] }) {
   const { log } = o, lanes = ALL.map((kind): Lane => ({ kind, name: `收${KINDS[kind].name}`, run: null, alone: false, up: false, upAt: 0, used: 0, tries: 0, until: 0, base: '', drops: 0, again: undefined, lost: undefined, settle: () => {}, halt: new AbortController() })), laneOf = (k: Kind): Lane => lanes[ALL.indexOf(k)]!
   let who: Account | null = null, box: Inbox | null = null, boxWhy = '', paused = false, dead = false, trimmed = 0
   /** 想开着的；没开成的；点开以后还没有收成过的（all 是进副驾驶时一起开的）。试完了还是没开成，开关回到关，下次启动不会自己去开。 */
@@ -65,38 +73,46 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   let mode: Mode = 'off', bot: { id: string; name: string } | null = null
   /** 开着哪几种。切回默认以后也留着，下次进来照旧；「-」是一种都不要。 */
   const remember = (): void => { box?.set('kinds', [...want].join(',') || '-') }
-  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, own, send, sentId, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: () => { void leave('gone') } })
+  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, own, send, sentId, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: o.gone, org: o.org, profile: o.profile, sentElsewhere: o.sentElsewhere })
   /** 哪些是主人自己发的。认准了，停着的全自动接着做。 */
   const me = createMe({ log, box: () => box, who: () => who, ask, changed: () => { changed(); pilot.kick() } })
   function fail(k: Kind, why: string, x: Partial<Fail> = {}): void {
     if (failed.get(k)?.why !== why) log.say(`「${KINDS[k].name}」没开成：${why}`)
-    failed.set(k, { why, hold: false, conflict: false, clear: 0, ...x }); const how = asked.get(k); if (x.hold && how && !(x.conflict && how === 'all')) { asked.delete(k); want.delete(k); remember() }
+    failed.set(k, { why, hold: false, conflict: false, clear: 0, ...x }); const how = asked.get(k); if (x.hold && how && !(x.conflict && how === 'all')) { asked.delete(k); want.delete(k); box?.set('no', [...new Set([...(box.get('no') || '-').split(','), k])].filter(isKind).join(',') || '-'); remember() }
   }
   // ---------- 开和关 ----------
-  // 每个 dws 要占约 50 MB，所以能合就合。但是合着开时，有一种开不了，dws 会把刚订好的几种都退掉。所以只合以前开成过的；还是没成，就退回一种一个。
-  // 邮件要另外带邮箱地址，dws 不让它和别的合着。
-  async function shut(l: Lane): Promise<void> { clearTimeout(l.again); clearTimeout(l.lost); waiting.delete(l); l.halt.abort(); l.settle(); const r = l.run; l.run = null; l.up = false; if (r && r !== keep && !lanes.some((x) => x.run === r)) await r.stop() }
-  /** 正在换成新的一个，等新的开好才关：中间送来的不会漏。 */
-  let keep: Listener | null = null
+  // 每个 dws 要占几十 MB，所以能合就合，没试过的也先合着开。合着开时有一种开不了，dws 会把刚订好的几种都退掉：它说得出是哪一种，就去掉那一种再合着开；说不出，才退回一种一个，试清楚了再合起来。
+  // 邮件要另外带邮箱地址，dws 不让它和别的合着，单独一个。
+  async function shut(l: Lane, why: string): Promise<void> { clearTimeout(l.again); clearTimeout(l.lost); waiting.delete(l); l.halt.abort(); l.settle(); const r = l.run; l.run = null; l.up = false; if (r && !lanes.some((x) => x.run === r)) await r.stop(why) }
   const mates = (l: Lane): Lane[] => (l.run ? lanes.filter((x) => x !== l && x.run === l.run) : [])
-  /** 只关一种。和它合着开的那几种，重新合着开一个。 */
-  async function off(l: Lane): Promise<void> { const r = l.run, rest = mates(l); if (!r || !rest.length) return shut(l); keep = r; try { await shut(l); await open(rest) } finally { keep = null; await r.stop() } }
-  /** 以前开成过，后来也没被钉钉拒绝过。 */
-  const proven = (k: Kind): boolean => (box?.get(`ok.${k}`) || (box?.get(`last.${k}`) ? '1' : '')) === '1'
+  /** 只关一种。和它合着开的那几种，重新合着开一个。先关后开，不能反过来：同一种事件 dws 每次订的编号可能一样，旧的后退，会把新订的也退掉，看着连着却什么都收不到。断开的几秒里，聊天会补。 */
+  async function off(l: Lane): Promise<void> { const rest = mates(l); await shut(l, `关掉「${KINDS[l.kind].name}」`); if (rest.length) await open(rest, `关掉「${KINDS[l.kind].name}」，别的重新合着开`) }
+  /** 没被钉钉拒绝过的，才拿来合。 */
+  const proven = (k: Kind): boolean => box?.get(`ok.${k}`) !== '0'
+  // ---------- 分开开着的合起来 ----------
+  /** clumsy：合着开、又说不出是哪一种不行，连着几次了；glueAt：几点以前不再去合。 */
+  let gluing: NodeJS.Timeout | undefined, clumsy = 0, glueAt = 0
+  const apiece = (): Lane[] => lanes.filter((l) => l.kind !== 'mail' && l.run && l.up && proven(l.kind)), runs = (ls: Lane[]): number => new Set(ls.map((l) => l.run)).size
+  function glue(ms = GLUE): void {
+    clearTimeout(gluing); if (dead || paused || runs(apiece()) < 2) return
+    gluing = setTimeout(() => { if (glueAt > Date.now()) return glue(glueAt - Date.now()); if (lanes.some((l) => l.run && !l.upAt)) return glue(); void turn('合起来', async () => {
+      const ls = apiece(), n = runs(ls); if (n < 2 || paused) return; log.say(`${names(ls.map((l) => l.kind))}都开成了，分在 ${n} 个监听程序里，合成 1 个，省内存。先关后开，断开的几秒里聊天会补`); for (const l of ls) l.alone = false; await open(ls, '合成一个')
+    }) }, ms); gluing.unref?.()
+  }
   const wanted = (l: Lane): boolean => want.has(l.kind) && !failed.get(l.kind)?.hold && !dead && !paused && !!who && !!box
   const due = new Set<Lane>()
   /** 到点再开。差不多同时到点的几种，凑在一起开。 */
-  function later(l: Lane, at: number): void { clearTimeout(l.again); l.again = setTimeout(() => { due.add(l); if (due.size === 1) void turn('重新开', async () => { await new Promise((r) => setTimeout(r, 50)); const ls = [...due]; due.clear(); await open(ls) }) }, Math.max(0, at - Date.now())); l.again.unref?.() }
+  function later(l: Lane, at: number): void { clearTimeout(l.again); l.again = setTimeout(() => { due.add(l); if (due.size === 1) void turn('重新开', async () => { await new Promise((r) => setTimeout(r, 50)); const ls = [...due]; due.clear(); await open(ls, '到时候了，重新开') }) }, Math.max(0, at - Date.now())); l.again.unref?.() }
   /** 一种一种来。前一种有了结果（最多等 1.5 秒）再开下一种：网络突然断了，后面的就不去白试。 */
-  async function open(ls: Lane[]): Promise<void> {
-    ls = [...new Set(ls.flatMap((l) => [l, ...mates(l)]))].filter(wanted); for (const l of ls) await shut(l); const now = Date.now()
+  async function open(ls: Lane[], why = '重新开'): Promise<void> {
+    ls = [...new Set(ls.flatMap((l) => [l, ...mates(l)]))]; for (const l of ls) await shut(l, why); ls = ls.filter(wanted); const now = Date.now()
     for (const l of ls.filter((x) => x.until > now)) { l.used = SPENT; fail(l.kind, `${l.base}，${clock(l.until)} 会自动再试`); log.say(`${l.name}：dws 说 ${clock(l.until)} 以前别再试，先不开，到点再试 1 次`); later(l, l.until + 1000) }
     ls = ls.filter((l) => l.until <= now); if (!ls.length) return changed()
     if (ls.some((l) => CHAT.includes(l.kind))) {
-      let why = ''; try { let p = await rivalsNow(); if (p.length) { await new Promise((r) => setTimeout(r, 500)); p = await rivalsNow() } if (p.length) { why = TAKEN; log.say(`有别的程序在收钉钉消息，进程编号 ${p.join('、')}，先不开`) } } catch (e) { why = '没查成有没有别的程序在收，先不开'; log.say(`${why}：${explain(e)}`) } // 自己刚关掉的那个可能还没退干净，所以看到了要再看一次
+      let why = ''; try { let p = await rivalsNow(); const t0 = Date.now(); while (p.length && !dead && Date.now() - t0 < RIVAL_WAIT) { await new Promise((r) => setTimeout(r, 400)); p = await rivalsNow() } if (!p.length && Date.now() - t0 > 300) log.say(`刚才看到的别的监听程序，${Date.now() - t0}ms 后退干净了，照常开`); if (p.length) { why = TAKEN; log.say(`有别的程序在收钉钉消息，进程编号 ${p.join('、')}，先不开`) } } catch (e) { why = '没查成有没有别的程序在收，先不开'; log.say(`${why}：${explain(e)}`) } // 自己刚关掉的、或者上一份插件留下的，可能还没退干净，所以看到了要等一等再看
       if (why) { for (const l of ls.filter((x) => CHAT.includes(x.kind))) fail(l.kind, why, { hold: true, conflict: true }); changed() }
     }
-    let no = ''; const two = ls.filter((l) => wanted(l) && l.kind !== 'mail' && !l.alone && proven(l.kind)); if (two.length > 1 && o.cli() && !(no = await offline())) { const go = two.filter(wanted), cli = o.cli(); if (cli && go.length) { ls = ls.filter((l) => !go.includes(l)); await start(go, cli) } }
+    let no = ''; const two = ls.filter((l) => wanted(l) && l.kind !== 'mail' && !l.alone && proven(l.kind)); if (two.length > 1 && o.cli() && !(no = await offline())) { const go = two.filter(wanted), cli = o.cli(); if (cli && go.length > 1) { ls = ls.filter((l) => !go.includes(l)); await start(go, cli) } }
     for (const l of ls.sort((a, b) => Number(a.kind === 'mail') - Number(b.kind === 'mail'))) { // 邮件要先查邮箱，慢，放最后
       if (!wanted(l)) continue; const cli = o.cli(); no ||= cli ? await offline() : '没有 dws'; if (!wanted(l)) continue
       if (!cli || no) { fail(l.kind, cli ? OFFLINE + AGAIN : '这台电脑上没有登录工具'); wait(l, no); continue }
@@ -105,15 +121,16 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   }
   /** 开一个 dws，收这几种。 */
   async function start(ls: Lane[], cli: string): Promise<void> {
-    const l = ls[0]!, name = `收${names(ls.map((x) => x.kind))}`; let args = ls.flatMap((x) => KINDS[x.kind].keys); for (const x of ls) x.tries++; if (l.kind === 'mail') { const email = await mailbox(l, cli); if (!email || !wanted(l)) return changed(); args = [...args, '--email', email] }
+    const l = ls[0]!, name = `收${names(ls.map((x) => x.kind))}`; let args = ls.flatMap((x) => KINDS[x.kind].keys); for (const x of ls) x.tries++; if (l.kind === 'mail') { const which = await mailbox(l, cli); if (!which.length || !wanted(l)) return changed(); args = [...args, ...which] }
     log.say(`${name}：开始，第 ${Math.max(...ls.map((x) => x.tries))} 次${ls.length > 1 ? `，${ls.length} 种合着开` : ''}`); const b = box, settled = new Promise<void>((r) => { for (const x of ls) { x.upAt = 0; x.settle = r } }), mine = (): Lane[] => ls.filter((x) => x.run === run)
-    const run: Listener = listen({ cli, args: [...args, ...profile()], log, name, got: (r) => { if (box === b) got(r) }, link: (x) => { for (const y of mine()) link(y, x) }, ended: (e) => { const all = mine(); if (all.length > 1 && !all.some((y) => y.upAt)) apart(all, e); else for (const y of all) ended(y, e) } })
+    const run: Listener = listen({ cli, one: nativeDws(cli, log), args: [...args, ...profile()], log, name, got: (r) => { if (box === b) got(r) }, link: (x) => { for (const y of mine()) link(y, x) }, ended: (e) => { const all = mine(); if (all.length > 1 && !all.some((y) => y.upAt)) apart(all, e); else for (const y of all) ended(y, e) } })
     for (const x of ls) { x.run = run; slow(x) } const t = setTimeout(l.settle, 1500); await settled; clearTimeout(t)
   }
-  /** 合着开没开成：它说得出是哪一种，就算那一种没开成；别的改成一种一个开。 */
+  /** 合着开没开成：说得出是哪一种，就算那一种没开成。dws 按顺序一种一种建，排在它前面的都建得成，接着合着开；后面的没试到，以前也没开成过的，先一种一个开。不能去掉一种就整批重来：没开通的有几种，前面的就要白建几次。说不出是哪一种，都改成一种一个开。 */
   function apart(ls: Lane[], e: Ended): void {
-    const k = e.server ? kindOf(e.why.match(/create subscription for (\w+)/)?.[1] ?? '') : undefined, bad = ls.find((l) => l.kind === k); log.say(`合着开没成，改成一种一个开：${names(ls.map((l) => l.kind))}，${bad ? `不行的是${KINDS[bad.kind].name}` : e.net ? '没连上钉钉' : '说不出是哪一种不行'}`)
-    for (const l of ls) { l.alone = true; if (l === bad) ended(l, e); else { l.run = null; clearTimeout(l.lost); l.settle() } } void turn('改成一种一个', () => open(ls.filter((l) => l !== bad)))
+    const k = e.server ? kindOf(e.why.match(/create subscription for (\w+)/)?.[1] ?? '') : undefined, bad = ls.find((l) => l.kind === k), rest = ls.filter((l) => l !== bad), after = bad ? ls.slice(ls.indexOf(bad) + 1).filter((l) => box?.get(`ok.${l.kind}`) !== '1') : []; if (!bad && !e.net && ++clumsy > 1) glueAt = Date.now() + 30 * MINUTE
+    log.say(`合着开没成：${names(ls.map((l) => l.kind))}，${bad ? `不行的是${KINDS[bad.kind].name}，去掉它${after.length ? `。${names(after.map((l) => l.kind))}还没试到，先一种一个开，都定下来再合` : '再合着开'}` : `${e.net ? '没连上钉钉' : '说不出是哪一种不行'}，改成一种一个开${glueAt > Date.now() ? '，半小时后再试着合' : ''}`}`)
+    for (const l of ls) { if (!bad || l === bad || after.includes(l)) l.alone = true; if (l === bad) ended(l, e); else { l.run = null; clearTimeout(l.lost); l.settle() } } void turn('合着开没成，重新开', () => open(rest))
   }
   // 没网（或者没有 dws）：这时还没去开，不算一次。隔一会儿看一眼，通了一起开。电脑刚开机时最常见
   const waiting = new Set<Lane>(); let poll: NodeJS.Timeout | undefined, looks = 0, since = 0
@@ -124,26 +141,33 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
       const ls = [...waiting]; waiting.clear(); for (const l of ls) l.alone = false; log.say(`能连上了，等了 ${span(Date.now() - since)}，看了 ${looks} 次，现在开 ${names(ls.map((l) => l.kind))}`); looks = since = 0; void turn('能连上了再开', () => open(ls))
     })() }, Math.min(30, 5 * 2 ** Math.min(3, looks++)) * 1000); poll.unref?.()
   }
+  /** 回答里有哪些键，给日志看。只写键名，不写内容。 */
+  const keysOf = (x: unknown): string => (x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).slice(0, 20).join('、') : '') || '（什么都没有）'
   /** 这个账号没有邮箱，再试也没用：开关回到关，不留在「最近问题」里。 */
   const noMail = (): void => { asked.set('mail', 'one'); fail('mail', '没有钉钉邮箱', { hold: true }) }
-  /** 收哪个邮箱的信。查到了返回地址；没有、或者没查成，记下原因。 */
-  async function mailbox(l: Lane, cli: string): Promise<string> {
-    const args = ['mail', 'mailbox', 'list', '-f', 'json', ...profile()], stop = quit.signal, r = await cancelable(cli, args, 40000, stop); if (stop.aborted || !wanted(l)) return ''
+  /** 这个 dws 太旧，不认 --email-uid。记到插件重开为止，免得断了重开时又白试一次。 */
+  let oldMail = false
+  /** 收哪个邮箱的信，返回给 dws 的参数。按邮箱账号收，发到别名的也收得到；没有账号编号，或者 dws 不认，才按地址收。没有邮箱、或者没查成，返回空的，并记下原因。 */
+  async function mailbox(l: Lane, cli: string): Promise<string[]> {
+    const args = ['mail', 'mailbox', 'list', '-f', 'json', ...profile()], stop = quit.signal, r = await cancelable(cli, args, 40000, stop); if (stop.aborted || !wanted(l)) return []
     try {
-      if (r.code !== 0) throw new Error(reason(r)); const all = ((JSON.parse(r.out) as { result?: { emailAccounts?: { email?: string; type?: string }[] } }).result?.emailAccounts ?? []).filter((x) => x.email), one = (all.find((x) => /org/i.test(x.type ?? '')) ?? all[0])?.email ?? ''
-      log.hideSecret(one); log.say(`查邮箱：${how(cli, args, r)}，有 ${all.length} 个`); if (!one) noMail(); return one
-    } catch (e) { log.say(`查邮箱失败：${how(cli, args, r)}，${explain(e)}`); if (/domain\.notFound|不是由钉钉邮箱托管/i.test(r.err + r.out)) noMail(); else { const x = errorOf(r); miss(l, { ...x, held: false }, OFFLINE) } return '' }
+      if (r.code !== 0) throw new Error(reason(r)); const x = JSON.parse(r.out) as Rec, list = x.emailAccounts ?? (x.result as Rec | undefined)?.emailAccounts; if (!Array.isArray(list)) { log.say(`查邮箱没查清：${how(cli, args, r)}，回答里没有邮箱名单，顶层有 ${keysOf(x)}`); miss(l, { ...errorOf(r), held: false }, '没查清有没有邮箱'); return [] } // 真的 dws 放在顶层，外面没有 result
+      const all = (list as { email?: string; emailUid?: string; type?: string }[]).filter((y) => y?.email), one = all.find((x) => /org/i.test(x.type ?? '')) ?? all[0], uid = String(one?.emailUid ?? '')
+      log.hideSecret(one?.email ?? ''); log.hideSecret(uid); log.say(`查邮箱：${how(cli, args, r)}，有 ${all.length} 个`); if (!one) { noMail(); return [] }
+      if (uid && !oldMail) return ['--email-uid', uid]; if (!uid) log.say(`${l.name}：邮箱名单里没有 emailUid，改成按邮箱地址收，发到别名的收不到`); return ['--email', one.email!]
+    } catch (e) { log.say(`查邮箱失败：${how(cli, args, r)}，${explain(e)}`); if (/domain\.notFound|不是由钉钉邮箱托管/i.test(r.err + r.out)) noMail(); else { const x = errorOf(r); miss(l, { ...x, held: false }, OFFLINE) } return [] }
   }
   function slow(l: Lane): void { clearTimeout(l.lost); l.lost = setTimeout(() => { fail(l.kind, OFFLINE + AGAIN); changed() }, MINUTE); l.lost.unref?.() }
   /** 连上以后断了，由 dws 自己重连，不用重新创建，不算在重试次数里。 */
   function link(l: Lane, x: 'up' | 'down'): void {
     clearTimeout(l.lost); l.up = x === 'up'
-    if (l.up) { if (l.tries > 1) log.say(`${l.name}：第 ${l.tries} 次开成了`); l.used = l.tries = l.until = 0; l.upAt = Date.now(); failed.delete(l.kind); asked.delete(l.kind); box?.set(`ok.${l.kind}`, '1'); if (box && !box.get(`from.${l.kind}`)) box.set(`from.${l.kind}`, String(Date.now())); l.settle(); backIn(l) } else { l.halt.abort(); slow(l) }
+    if (l.up) { if (l.tries > 1) log.say(`${l.name}：第 ${l.tries} 次开成了`); l.used = l.tries = l.until = 0; l.upAt = Date.now(); failed.delete(l.kind); asked.delete(l.kind); box?.set(`ok.${l.kind}`, '1'); if (box && !box.get(`from.${l.kind}`)) box.set(`from.${l.kind}`, String(Date.now())); l.settle(); backIn(l); if (mates(l).length) clumsy = glueAt = 0; glue() } else { l.halt.abort(); slow(l) }
     changed()
   }
   /** 监听自己退出了。收着的时候退的，是它的程序没了，隔一会儿重新开；没连上就退的，是没开成。 */
   function ended(l: Lane, e: Ended): void {
     const was = l.upAt > 0; l.run = null; l.up = false; clearTimeout(l.lost); l.halt.abort(); if (e.login) o.look()
+    if (!was && l.kind === 'mail' && !oldMail && /unknown flag: --email-uid\b/.test(e.why)) { oldMail = true; log.say(`${l.name}：dws 不认 --email-uid，可能是旧版本，改成按邮箱地址收，发到别名的收不到`); l.settle(); void turn('改按邮箱地址收', () => open([l])); return changed() }
     if (was) { if (Date.now() - l.upAt > 10 * MINUTE) l.drops = 0; const s = DROPS[Math.min(DROPS.length - 1, l.drops++)]!; if (l.drops > 1) fail(l.kind, OFFLINE + AGAIN); log.say(`${l.name}：收着的时候退出了，${s / 1000} 秒后重新开，连续第 ${l.drops} 次`); later(l, Date.now() + s) }
     else { if (e.server && !e.held && !e.retryable) box?.set(`ok.${l.kind}`, '0'); miss(l, e, e.held ? l.base || '现在还不能再试' : e.login ? '钉钉登录失效了，请重新扫码登录' : e.net || !e.server ? OFFLINE : said(e)) }
     l.settle(); changed()
@@ -201,14 +225,14 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   let working = false, quit = new AbortController()
   async function work(): Promise<void> {
     if (working) return; working = true
-    try { for (;;) { const b = box, c = !dead && !paused && who && b?.next(); if (!b || !c) return; const cli = o.cli(); if (!cli) return; const stop = quit.signal
+    try { for (;;) { const b = box, c = !dead && !paused && who && o.usable() && b?.next(); if (!b || !c) return; const cli = o.cli(); if (!cli) return; const stop = quit.signal
       try { await (c.kind === 'file' ? files : c.kind === 'group' ? group : detail)(b, cli, c, stop); if (stop.aborted) return; b.done(c) }
       catch (e) { if (stop.aborted) return; const what = c.kind === 'file' ? '附件' : c.kind === 'group' ? '群名' : c.kind === 'mail' ? '邮件正文' : '日程详情', wait = [1, 5, 30][c.tries]; log.hideId(c.id); if (wait) b.later(c, wait * MINUTE); else { if (c.kind === 'file') b.giveUp(c.id); b.done(c) } log.say(`取${what}没成：${explain(e)}，${wait ? `${wait} 分钟后再试` : '不再试了'}`) }
     } } catch (e) { log.say(`取详情时出错：${explain(e)}`) } finally { working = false }
   }
   async function detail(b: Inbox, cli: string, c: Chore, stop: AbortSignal): Promise<void> {
-    const args = [...(c.kind === 'mail' ? ['mail', 'message', 'get', '--email', c.arg, '--id', c.id] : ['calendar', 'event', 'get', '--id', c.id, ...(c.arg ? ['--calendar-id', c.arg] : [])]), '-f', 'json', ...profile()], r = await cancelable(cli, args, 40000, stop)
-    if (stop.aborted) return; if (r.code !== 0) throw new Error(`${how(cli, args, r)}，它说：${reason(r)}`); const x = JSON.parse(r.out) as Rec; b.detail(c, x.result ?? x); if (c.tries) log.say(`取${c.kind === 'mail' ? '邮件正文' : '日程详情'}成了，第 ${c.tries + 1} 次才成`)
+    if (c.kind === 'mail') log.hideSecret(c.arg); const args = [...(c.kind === 'mail' ? ['mail', 'message', 'get', '--email', c.arg, '--id', c.id] : ['calendar', 'event', 'get', '--id', c.id, ...(c.arg ? ['--calendar-id', c.arg] : [])]), '-f', 'json', ...profile()], r = await cancelable(cli, args, 40000, stop)
+    if (stop.aborted) return; if (r.code !== 0) throw new Error(`${how(cli, args, r)}，它说：${reason(r)}`); const x = JSON.parse(r.out) as Rec; if (!b.detail(c, x.result ?? x)) log.say(`${c.kind === 'mail' ? '邮件正文' : '日程详情'}查到了，但里面没有标题：${how(cli, args, r)}，顶层有 ${keysOf(x)}`); if (c.tries) log.say(`取${c.kind === 'mail' ? '邮件正文' : '日程详情'}成了，第 ${c.tries + 1} 次才成`)
   }
   /** 送来的群消息里没有群名，不补的话 bot 按群名查不到。 */
   async function group(b: Inbox, cli: string, c: Chore, stop: AbortSignal): Promise<void> {
@@ -256,7 +280,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     b.set('auth', e.server); log.say(`还是没有授权：${line}，它说：${e.message}`); changed(); return e.server === DENIED ? authSays(e.server) : seen ? '请在打开的网页里授权，好了再点「重试」' : '钉钉要你先授权，但这台电脑打不开授权网页，请看日志'
   }
   /** 重新登录以后，停着的再看一次。out：这一次运行里退出过。 */
-  let out = false; const recheck = (): void => { if (mode === 'auto' && box?.get('auth')) void probe().catch((x: unknown) => log.say(`看授权好了没有时出错：${explain(x)}`)) }
+  let out = false, retryAt = 0; const recheck = (): void => { if (mode === 'auto' && box?.get('auth')) void probe().catch((x: unknown) => log.say(`看授权好了没有时出错：${explain(x)}`)) }
   /** 用主人的名义发一条。同一个 key 发几次，钉钉那边都只有一条；AI 角标一直带着。内容不进日志。 */
   async function send(to: To, text: string, key: string): Promise<SendResult> {
     const cli = o.cli(); if (!cli || !who) return { ok: false, sure: false, why: cli ? '没有登录钉钉' : '这台电脑上没有登录工具' }
@@ -275,29 +299,35 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     try { return { x: JSON.parse(r.out) as Rec, line } } catch { throw new Error(`${line}，回应看不懂`) } // 不抄内容
   }
   // ---------- 账号 ----------
-  const stopAll = async (): Promise<void> => { clearTimeout(poll); poll = undefined; looks = since = 0; quit.abort(); quit = new AbortController(); await Promise.all(lanes.map(shut)) }
+  /** 全部停下。why 写清楚是谁、因为什么：人点的、登录变了、插件要停。 */
+  const stopAll = async (why: string): Promise<void> => { const ls = lanes.filter((l) => l.run), n = runs(ls); if (n) log.say(`停止监听「${who?.org || who?.name || '这个账号'}」：${names(ls.map((l) => l.kind))}，${n} 个监听程序，因为${why}`); clearTimeout(gluing); clearTimeout(poll); poll = undefined; looks = since = 0; quit.abort(); quit = new AbortController(); await Promise.all(lanes.map((l) => shut(l, why))) }
   function trim(): void { const x = o.limits(); if (!x || !box) return; trimmed = Date.now(); box.trim(x.personalDays) }
   async function enter(w: Account): Promise<void> {
     boxWhy = ''; try { box = await openInbox(inboxDir(w.corpId, w.userId), { name: w.name, org: w.org }, log); trim() } catch (e) { boxWhy = `存个人事件的文件打不开：${(e as Error).message}`; log.say(`存个人事件的文件打不开：${explain(e)}`); throw new Error(boxWhy, { cause: e }) }
-    old(box); for (const k of ALL) { const t = Number(box.get(`last.${k}`)); if (t) last.set(k, t) } const id = box.get('me'); if (id) log.hideId(id)
+    box.twin(o.twin); old(box); for (const k of ALL) { const t = Number(box.get(`last.${k}`)); if (t) last.set(k, t) } const id = box.get('me'); if (id) log.hideId(id)
   }
   /** 0.2.0 只收不处理，现在要有 bot 才收。原来开着的：停下，记着是哪几种；「钉钉消息」拆成私聊和群消息，记着的各抄一份。存下的不动。 */
   function old(b: Inbox): void {
     const was = b.get('on'); if (!was) return; const ks = was.split(',').flatMap((k) => (k === 'msg' ? BOTH : isKind(k) ? [k] : []))
     for (const p of ['last', 'ok']) { const v = b.get(`${p}.msg`); if (v) for (const k of BOTH) b.set(`${p}.${k}`, v) } for (const p of ['last', 'ok', 'done', 'from']) b.set(`${p}.msg`, ''); for (const k of CHAT) { b.set(`done.${k}`, ''); b.set(`from.${k}`, '') }
-    b.set('kinds', ks.join(',') || '-'); b.set('on', ''); b.set('need', 'choose'); log.say(`个人事件：上一版开着 ${names(ks)}。现在监听要先选一个 bot，所以先停下，等主人选；存下的都还在`)
+    b.set('kinds', ks.join(',') || '-'); b.set('no', ALL.filter((x) => !ks.includes(x)).join(',') || '-'); b.set('on', ''); b.set('need', 'choose'); log.say(`个人事件：上一版开着 ${names(ks)}。现在监听要先选一个 bot，所以先停下，等主人选；存下的都还在`)
   }
   const picked = (b: Inbox, k = 'bot'): { id: string; name: string } | null => { try { const y = JSON.parse(b.get(k) || 'null') as { id: string; name: string } | null; return y?.id ? y : null } catch (e) { log.say(`记着的 bot 读不出来：${explain(e)}`); return null } }
+  /** 这一家要收哪几种：主人没关掉的，去掉这一家自己开不了的（比如没有邮箱）。0.3.4 只有一份「开着哪几种」，头一次用到时拆开。 */
+  function kindsOf(b: Inbox): Kind[] {
+    const shut = o.shut(), k = b.get('kinds'); if (!b.get('no')) { const again = !shut.includes('mail') && misread((x) => b.get(x)); b.set('no', (k ? ALL.filter((x) => !k.split(',').includes(x) && !shut.includes(x) && !(again && x === 'mail')) : []).join(',') || '-'); if (again) log.say(`「${who!.org}」的邮件再试一次：上一版查邮箱读错了，没开成，不算主人关掉的`) }
+    const no = b.get('no').split(','), ks = ALL.filter((x) => !shut.includes(x) && !no.includes(x)); b.set('kinds', ks.join(',') || '-'); return ks
+  }
   /** 照记着的来：不是默认就接着收、接着交。 */
   function resume(b: Inbox): void {
     const x = b.get('mode'); if (!isMode(x) || x === 'off') return; const y = picked(b); if (!y) { b.set('mode', ''); b.set('need', 'choose'); log.say('没有记着交给哪个 bot，不监听'); return }
-    mode = x; bot = y; const k = b.get('kinds'); for (const one of k ? k.split(',') : ALL) if (isKind(one)) want.add(one); log.say(`个人事件：${MODE_NAMES[x]}，交给「${y.name}」，开着 ${names([...want]) || '（一种都没开）'}`); pilot.start(b, y, who!.name, x); void me.look()
+    mode = x; bot = y; for (const one of kindsOf(b)) want.add(one); log.say(`个人事件：${MODE_NAMES[x]}，交给「${y.name}」，开着 ${names([...want]) || '（一种都没开）'}`); pilot.start(b, y, who!.name, x); void me.look()
   }
   /** 回到默认：都停下。哪几种开着留着，下次照旧。gone：bot 没了，不是人点的。 */
-  const leave = (need: '' | 'gone'): Promise<unknown> => turn('停止监听', async () => {
-    if (mode === 'off') { if (!need && box?.get('need')) { box.set('need', ''); box.pending.clear(); log.say('个人事件：先用默认') } return } if (need) box?.set('was', mode); log.say(`个人事件：回到默认，停止监听${need ? '，因为选的 bot 不在了' : ''}`); mode = 'off'; bot = null; box?.set('mode', ''); box?.set('need', need); want.clear(); asked.clear(); failed.clear(); gaps.clear(); await Promise.all([stopAll(), pilot.stop(need ? 'swap' : 'off')]); if (box) for (const k of CHAT) { box.set(`done.${k}`, ''); box.set(`from.${k}`, '') } for (const l of lanes) Object.assign(l, { used: 0, tries: 0, drops: 0 })
+  const leave = (need: '' | 'gone', why = need ? '选的 bot 不在了' : '主人切回了默认'): Promise<unknown> => turn('停止监听', async () => {
+    if (mode === 'off') { if (!need && box?.get('need')) { box.set('need', ''); box.pending.clear(); log.say('个人事件：先用默认') } return } if (need) box?.set('was', mode); log.say(`个人事件：回到默认，停止监听，因为${why}`); mode = 'off'; bot = null; box?.set('mode', ''); box?.set('need', need); want.clear(); asked.clear(); failed.clear(); gaps.clear(); await Promise.all([stopAll(why), pilot.stop(need ? 'swap' : 'off')]); if (box) for (const k of CHAT) { box.set(`done.${k}`, ''); box.set(`from.${k}`, '') } for (const l of lanes) Object.assign(l, { used: 0, tries: 0, drops: 0 })
   }).then(() => { changed(); o.moved() })
-  function drop(): void { mode = 'off'; bot = null;  box?.close(); box = null; boxWhy = ''; want.clear(); asked.clear(); failed.clear(); gaps.clear(); last.clear(); rival = 0; for (const l of lanes) Object.assign(l, { alone: false, used: 0, tries: 0, until: 0, base: '', drops: 0 }) }
+  function drop(): void { mode = 'off'; bot = null;  box?.close(); box = null; boxWhy = ''; want.clear(); asked.clear(); failed.clear(); gaps.clear(); last.clear(); rival = clumsy = glueAt = 0; for (const l of lanes) Object.assign(l, { alone: false, used: 0, tries: 0, until: 0, base: '', drops: 0 }) }
   /** 半分钟看一次：连着就把「收全到什么时候」往前挪；别的程序停了没有；过期的清掉。 */
   const tick = setInterval(() => {
     if (dead || !box) return
@@ -311,14 +341,12 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     if ((!stuck.length && !due) || scanning || paused) return; scanning = true
     try {
       const p = await rivalsNow(), n = p.length; if (due) { seen = Date.now(); const was = rival; rival = n ? rival + 1 : 0; if (!was && n) log.say(`正在收的时候，发现别的程序也在收钉钉消息，进程编号 ${p.join('、')}`); if (was && !n) log.say('别的程序不收了'); if (!was !== !rival) changed() }
-      let go = false; for (const [k, f] of stuck) { if (n) { f.clear = 0; continue } if (++f.clear < 2) continue; if (failed.get(k) === f) failed.delete(k); go ||= want.has(k) } if (go) { log.say('别的程序不收了，自动打开'); void turn('自动打开', () => open(CHAT.map(laneOf).filter((l) => !l.up))) } if (stuck.length && !n) changed()
+      let go = false; for (const [k, f] of stuck) { if (n) { f.clear = 0; continue } if (++f.clear < 2) continue; if (failed.get(k) === f) failed.delete(k); go ||= want.has(k) } if (go) { log.say('别的程序不收了，自动打开'); void turn('自动打开', () => open(CHAT.map(laneOf).filter((l) => !l.up), '别的程序不收了')) } if (stuck.length && !n) changed()
     } catch (e) { log.say(`看别的程序还在不在收时出错：${explain(e)}`) } finally { scanning = false }
   }
   const no = (message: string): Done => ({ ok: false, message })
   return {
     rows: (): EventRow[] => ALL.map((id) => { const f = failed.get(id); return { id, on: want.has(id), status: f ? 'failed' : !want.has(id) ? 'off' : laneOf(id).up ? 'on' : 'opening', why: f?.why ?? '', lastAt: last.get(id) ?? 0 } }),
-    /** 有没有存过东西，存在哪。 */
-    place: (): string => (existsSync(inboxRoot()) ? inboxRoot() : ''),
     active: (): boolean => want.size > 0,
     /** 正在做的都做完以后，有没有开着的。 */
     settled: (): Promise<boolean> => line.then(() => want.size > 0),
@@ -332,14 +360,29 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
       const x = (k: Kind, key: string, badge: string, msg: string, act: Trouble['act']): Trouble => ({ key: `event.${k}${key}`, source: KINDS[k].name, level: badge === '没开成' ? 'danger' : 'warning', badge, msg, act, botId: '', id: '' })
       return [...(box?.get('need') ? [{ ...x('dm', '', '没在监听', box.get('need') === 'gone' ? '监听用的 bot 不在了，请重新选一个' : '监听要先选一个 bot', 'events'), key: 'event.need', source: '个人事件', level: 'warning' as const }] : []), ...(mode === 'auto' && box?.get('auth') ? [{ ...x('dm', '', '已暂停', `${authSays(box.get('auth'))}，全自动已暂停，先只提醒你`, 'events'), key: 'event.auth', source: '全自动', level: 'danger' as const }] : mode === 'auto' && box && !box.self() ? [{ ...x('dm', '', '已暂停', `${UNSURE}，全自动已暂停，先只提醒你`, 'events'), key: 'event.self', source: '全自动', level: 'danger' as const }] : []), ...pilot.troubles(), ...(boxWhy ? [x('dm', '.file', '没开成', boxWhy, 'events')] : []), ...[...failed].filter(([k]) => want.has(k)).map(([k, f]) => x(k, '', '没开成', f.why === TAKEN ? `${TAKEN}，请关闭后再试。` : f.why, 'events')), ...(rival ? [x(CHAT.find((k) => laneOf(k).up) ?? 'dm', '.rival', '收不全', '这台电脑上另一个程序也在收，两边都可能收不全', '')] : []), ...[...gaps].filter(([, g]) => g.why).map(([k]) => x(k, '.gap', '没补上', '断开期间的消息还没补上，会自动再试', ''))]
     },
-    /** 现在登录着的是谁。换了人，先停原来的，再开新的那个人自己的。 */
-    account(w: Account | null): void {
-      if (dead || (who?.corpId === w?.corpId && who?.userId === w?.userId)) return
-      const again = !!w && out; out = !w; who = w; void turn('换账号', async () => { await stopAll(); await pilot.stop('sleep'); drop(); if (dead) return; const now = who; if (!now) return; if (hasInbox(inboxDir(now.corpId, now.userId))) { await enter(now); resume(box!) }
-        if (!box) return; changed(); void work(); if (again) recheck(); await open(lanes) }).then(() => { changed(); o.moved() })
+    /** 这一家现在怎样。w 空的是没登录着；plan 空的是登录着但不收，存下的照样能查。why 是为什么变成这样，写进日志。返回时已经停好、换好，监听还在后面开。 */
+    account(w: Account | null, plan: Plan | null, why: string): Promise<unknown> {
+      const same = who?.corpId === w?.corpId && who?.userId === w?.userId; if (dead || (same && (plan ? mode !== 'off' || Date.now() < retryAt : mode === 'off'))) return Promise.resolve()
+      return turn('换登录', async () => {
+        const was = mode, back = !!w && out; if (!same || was !== 'off') { await stopAll(why); await pilot.stop('sleep') } if (was !== 'off' && !plan) log.say(`「${who?.org || who?.name}」停下以后先不重开，因为${why}`)
+        const keep = same && box; if (keep) { mode = 'off'; bot = null; want.clear(); asked.clear(); failed.clear(); gaps.clear() } else drop(); who = w; out = !w; if (dead || !w) return
+        if (!box && (plan || hasInbox(inboxDir(w.corpId, w.userId)))) try { await enter(w) } catch { retryAt = Date.now() + 5 * MINUTE; return } // 原因 enter 已经写了
+        if (!plan) { if (was === 'off') log.say(`「${w.org || w.name}」登录着，不监听，因为${why}`); return }
+        const b = box!; if (b.get('mode') !== plan.mode) b.set('mode', plan.mode); if (picked(b)?.id !== plan.bot.id) b.set('bot', JSON.stringify(plan.bot)); b.set('need', ''); log.say(`开始监听「${w.org || w.name}」：${MODE_NAMES[plan.mode]}，因为${why}`)
+        const first = !b.get('kinds'); resume(b); if (first) for (const k of want) asked.set(k, 'all'); void work(); if (back) recheck(); void turn('都打开', () => open(lanes, why)).then(changed)
+      }).then(() => { changed(); o.moved() })
     },
+    /** 主人关掉了这一家：停下，没交的不交了。 */
+    leave: (why: string): Promise<unknown> => leave('', why), gone: (): Promise<unknown> => leave('gone'),
+    /** 没开成的都再开一次。 */
+    retry(): Done { const ks = [...failed.keys()].filter((k) => want.has(k) || failed.get(k)!.hold); for (const k of ks) { failed.delete(k); want.add(k); laneOf(k).used = laneOf(k).drops = 0; laneOf(k).alone = false }; if (ks.length) void turn('重试', () => open(ks.map(laneOf), '点了重试')).then(changed); changed(); return { ok: true, message: '' } },
+    sent: (): Sent[] => pilot.sent(),
+    /** 从这一刻起不再替主人发。 */
+    quiet: (): void => pilot.quiet(true), mode: (): Mode => mode, bad: (): string => boxWhy,
+    /** 别家来问：这一条你存了没有。编号一样；或者都是私聊、发的人和内容一样、只差一点点时间，返回差多少毫秒。 */
+    has(m: Msg): { gap: number } | null { return box?.has(m) ?? null }, met: (id: string): void => { box?.met(id); pilot.kick() },
     /** 要退出登录了：先停下，等退完再说。返回的函数用来接着收。 */
-    async hold(): Promise<() => void> { paused = true; pilot.hold(true); await turn('停下', stopAll); changed(); return () => { paused = false; pilot.hold(false); void turn('接着收', async () => { void work(); recheck(); await open(lanes) }) } },
+    async hold(why: string): Promise<() => void> { paused = true; pilot.hold(true); await turn('停下', () => stopAll(why)); changed(); return () => { paused = false; pilot.hold(false); void turn('接着收', async () => { if (!who || mode === 'off') { log.say('没有接着收：这一家已经退出，或者没在监听'); return } void work(); recheck(); await open(lanes, '接着收') }) } },
     /** 现在是哪一种，交给哪个 bot；last 是最近一次选的 bot。 */
     now: (): { mode: Mode; bot: { id: string; name: string } | null; last: string; halt: Halt | null } => {
       const x = bot && o.bot(bot.id), last = box && picked(box), need = box?.get('need'), was = box?.get('was'), halt = (why: Halt['why'], m: unknown, name = '', n = 0): Halt => ({ why, mode: isMode(m) && m !== 'off' ? m : 'copilot', name, n })
@@ -353,7 +396,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
       const now = who, r = await turn('开始监听', async () => {
         if (who !== now || dead) return ''; if (!box) try { await enter(now) } catch (e) { return (e as Error).message }
         const was = mode, before = want.size; if (was !== 'off') await pilot.stop('swap', bot?.id === b.id); box!.set('mode', to); box!.set('bot', JSON.stringify(b)); box!.set('need', ''); log.say(`个人事件：${was === 'off' ? '开始' : was === to ? '换 bot，' : `从${MODE_NAMES[was]}换成`}${MODE_NAMES[to]}，交给「${b.name}」`)
-        if (was === 'off') { want.clear(); if (need !== 'gone') box!.pending.clear() } resume(box!); if (was !== 'off') return ''; if (!box!.get('kinds')) remember(); for (const k of want) asked.set(k, 'all'); log.say(`开着 ${want.size} 种${before ? `，原来 ${before} 种` : ''}`); changed(); void turn('都打开', () => open(lanes)).then(changed); return ''
+        if (was === 'off') { want.clear(); if (need !== 'gone') box!.pending.clear() } resume(box!); if (was !== 'off') return ''; if (!box!.get('kinds')) remember(); for (const k of want) asked.set(k, 'all'); log.say(`开着 ${want.size} 种${before ? `，原来 ${before} 种` : ''}`); changed(); void turn('都打开', () => open(lanes, '刚开始')).then(changed); return ''
       }); changed(); o.moved(); if (r === undefined || r) { pilot.quiet(false); return no(r || '没成，请看日志') }
       if (to === 'auto' && box?.get('auth')) { const m = await probe(); if (m) return { ok: true, message: m } } if (to === 'auto' && box && !box.self() && !await me.look()) return { ok: true, message: `${UNSURE}，先只提醒你` }; const name = `「${MODE_NAMES[to]}」`; return { ok: true, message: need === 'choose' && to === 'copilot' ? `已按${name}恢复（${b.name}）` : off ? `已改由「${b.name}」继续` : from === to ? `已换给「${b.name}」` : to === 'auto' ? `已开启${name}（${b.name}）` : from === 'auto' ? `已结束全自动，切回${name}` : `已切为${name}（${b.name}）` }
     },
@@ -361,14 +404,14 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     botsChanged: (): void => pilot.kick(), robotSays: (text: string): void => pilot.robotSays(text),
     /** 点了一个开关。只管开始，结果看 rows：开着要等钉钉回应，不让界面等。 */
     set(k: Kind, on: boolean): Done {
-      if (!who) return no('请先登录钉钉'); if (mode === 'off') return no('要先选副驾驶或全自动'); const now = who; log.say(`「${KINDS[k].name}」：点了${on ? '打开' : '关闭'}`); failed.delete(k); laneOf(k).used = laneOf(k).drops = 0; if (!on) laneOf(k).tries = 0; if (on) { want.add(k); asked.set(k, 'one') } else { want.delete(k); asked.delete(k); gaps.delete(k) }
+      if (!who) return no('请先登录钉钉'); if (mode === 'off') return no('要先选副驾驶或全自动'); const now = who; log.say(`「${KINDS[k].name}」：点了${on ? '打开' : '关闭'}`); failed.delete(k); laneOf(k).used = laneOf(k).drops = 0; if (!on) laneOf(k).tries = 0; if (on) { want.add(k); asked.set(k, 'one'); box?.set('no', (box.get('no') || '-').split(',').filter((x) => x !== k).join(',') || '-') } else { want.delete(k); asked.delete(k); gaps.delete(k) }
       void turn(on ? '打开' : '关闭', async () => {
         if (who !== now || dead) return; if (!box) try { await enter(now) } catch (e) { fail(k, (e as Error).message, { hold: true }); return }
-        remember(); if (!on) box!.set(`from.${k}`, ''); if (!on && CHAT.includes(k)) box!.set(`done.${k}`, ''); if (on) await open([laneOf(k)]); else await off(laneOf(k))
+        remember(); if (!on) box!.set(`from.${k}`, ''); if (!on && CHAT.includes(k)) box!.set(`done.${k}`, ''); if (on) await open([laneOf(k)], '点了打开'); else await off(laneOf(k))
       }).then(changed); changed(); return { ok: true, message: '' }
     },
-    /** 全部删除时用：开关都关掉；erase 才把收到的也删掉。 */
-    async wipe(erase: boolean): Promise<void> { let bad: unknown; await turn('清空个人事件', async () => { await stopAll(); await pilot.stop('off'); drop(); try { if (erase) rmSync(inboxRoot(), { recursive: true, force: true }); else await switchOff(log) } catch (e) { bad = e } }); changed(); o.moved(); if (bad) throw bad },
-    async stop(): Promise<void> { dead = true; clearInterval(tick); pilot.end(); await Promise.all([stopAll(), pilot.stop('sleep')]); await Promise.race([line, new Promise((r) => setTimeout(r, 1500))]); box?.close(); box = null }
+    /** 全部删除时用：停下，合上文件。 */
+    clear: (): Promise<unknown> => turn('清空个人事件', async () => { await stopAll('主人点了全部删除'); await pilot.stop('off'); drop() }),
+    async stop(): Promise<void> { dead = true; clearInterval(tick); pilot.end(); await Promise.all([stopAll('插件要停了'), pilot.stop('sleep')]); await Promise.race([line, new Promise((r) => setTimeout(r, 1500))]); box?.close(); box = null }
   }
 }

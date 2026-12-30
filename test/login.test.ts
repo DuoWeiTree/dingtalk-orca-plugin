@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import path from 'node:path'
 import type { Login, State } from '../src/protocol'
 import { COLLEAGUE } from '../src/orca/mail'
-import { readFailure, readLink, readPage, readPlace, readWebFailure } from '../src/login'
+import { readFailure, readList, readLink, readPage, readPlace, readWebFailure } from '../src/login'
 import { B, box, quiet, test, until } from './box'
-import { BACK, CODE, fakeDws, fakeMirror, ME, OTHER, PAGE, type Plan } from './dws'
+import { BACK, CODE, fakeDws, fakeMirror, idOf, ME, OTHER, PAGE, THREE, TWO, type Plan } from './dws'
 import { BROWSER, CLIENT, OPENED, answer } from './help'
 const HOME = process.env.HOME!, PLACE = path.join(HOME, '.local/bin/dws')
 async function pc(plan: Plan = {}, options: object = {}, bindings: object[] = []) {
@@ -14,11 +14,12 @@ async function pc(plan: Plan = {}, options: object = {}, bindings: object[] = []
   const is = (what: string, ok: (l: Login, s: State) => unknown) => until<State | false>(what, async () => { const s = await b.state(); return ok(s.login, s) ? s : false })
   return { ...b, dws: d, is, at: (x: string) => is(`登录 ${x}`, (l) => l.step?.status === x), open: () => b.ask('panel.here') }
 }
+const BARE = B('x1', CLIENT, 'b1', { owner: null }), SAY = { senderCorpId: ME.corp_id, senderNick: '小测' }
 const clean = (b: { logs(): string }): void => { for (const w of [CODE, ME.corp_id, ME.user_id, OTHER.user_id]) assert.ok(!b.logs().includes(w), `日志里有 ${w}`) }
 
 test('本来就登录着：直接显示是谁，不出码，不下载，除了查一下什么都不碰', async () => {
   const b = await pc({ in: [ME] }), s = await b.is('认出来', (l) => l.who); await b.open(); await b.open(); await quiet(300)
-  assert.deepEqual([s.login.who, s.view.at, (await b.state()).login.step], [{ name: '小测', org: '假公司' }, 'list', null]); assert.deepEqual([...new Set(b.dws.calls())], ['auth status --readonly -f json | direct,zh']); assert.ok(!existsSync(path.join(HOME, '.dws'))); clean(b)
+  assert.deepEqual([s.login.who, s.view.at, (await b.state()).login.step], [{ name: '小测', org: '假公司' }, 'list', null]); assert.deepEqual([...new Set(b.dws.calls())], ['profile list -f json | direct,zh']); assert.ok(!existsSync(path.join(HOME, '.dws'))); clean(b)
 })
 test('没登录：停在登录那一屏，有人看才出码；扫了显示是谁，技能装一次；倒计时按 dws 真会等的 10 分钟', async () => {
   const b = await pc(); await b.is('登录那一屏', (_, s) => s.view.at === 'login'); await quiet(200); assert.deepEqual(b.dws.did('auth login'), []); await b.open(); const s = await b.at('WAITING'); assert.ok(s.login.step!.qr); const left = s.login.step!.expiresAt - Date.now(); assert.ok(left > 590000 && left <= 600000, String(left))
@@ -52,17 +53,32 @@ test('浏览器登录的输出怎么认：最后说的算；网址和跳回来�
   assert.deepEqual(readPage(`x\n  ${PAGE}\n`), { url: PAGE, back: BACK }); assert.equal(readPage('没有'), null); const a = '\n⏳ 该组织尚未开启CLI数据访问权限，请在浏览器中提交授权申请...\n'
   assert.deepEqual([readPlace('等'), readPlace(a), readPlace(a + '\r⏳ 等待管理员审批中 (5s/600s)'), readPlace(a + '\r⏳ 等待管理员审批中 (5s/600s)   \r⏳ 等待提交申请中 (10s/600s)')], ['BROWSER', 'APPLY', 'APPROVING', 'APPLY']); assert.equal(readWebFailure('dingtalk login failed: context deadline exceeded', '还没有网址').status, 'OFFLINE')
 })
-test('换账号：新的成了才退旧的，而且只退那一个；中途放弃、扫的还是同一个人，都不退', async () => {
-  const b = await pc({ in: [ME], login: OTHER }); await b.is('认出来', (l) => l.who); await b.ask('login.start'); await b.at('WAITING'); assert.equal((await b.state()).login.who!.name, '小测'); await b.ask('login.close'); await quiet(150); assert.deepEqual([b.dws.inside(), b.dws.did('auth logout')], [['小测'], []])
-  b.dws.set({ next: 'ok', login: ME }); await b.ask('login.start'); await b.at('SUCCESS'); assert.deepEqual(b.dws.did('auth logout'), []); await b.ask('login.close'); b.dws.set({ login: OTHER }); await b.ask('login.start'); const s = await b.at('SUCCESS')
-  assert.equal(s.login.who!.name, '小乙'); assert.deepEqual([b.dws.inside(), b.dws.did('auth logout')], [['小乙'], [`auth logout --profile ${ME.corp_id}:${ME.user_id} | direct,zh`]]); clean(b)
+test('再加一家：原来的不退，默认账号换回原来那家；登录成功那一屏写的是刚登录的人；中途放弃、再扫同一家，都不动别的', async () => {
+  const b = await pc({ in: [ME], login: { ...TWO, user_name: '小测二号' } }); await b.is('认出来', (l) => l.who); await b.ask('login.start'); await b.at('WAITING'); assert.equal((await b.state()).login.who!.name, '小测'); await b.ask('login.close'); await quiet(150); assert.deepEqual([b.dws.inside(), b.dws.now()], [['小测'], '假公司'])
+  b.dws.set({ next: 'ok' }); await b.ask('login.start'); const s = await b.at('SUCCESS'); assert.deepEqual([s.login.step!.who, s.login.who], [{ name: '小测二号', org: '第二公司' }, { name: '小测', org: '假公司' }]); assert.deepEqual(s.login.all.map((x) => [x.org, x.current, x.state]), [['假公司', true, 'ok'], ['第二公司', false, 'ok']])
+  assert.deepEqual([b.dws.now(), b.dws.inside(), b.dws.did('auth logout')], ['假公司', ['小测', '小测二号'], []]); assert.deepEqual(b.dws.did('profile switch').length, 1); assert.match(b.logs(), /默认账号要从「第二公司」换成「假公司」，因为刚登录了「第二公司」[\s\S]*默认账号换成「假公司」成功：.*profile switch，\d+ms，退出码 0/); assert.match(b.logs(), /现在一共登录着 2 家/)
+  await b.ask('login.close'); b.dws.set({ login: ME }); await b.ask('login.start'); await b.at('SUCCESS'); assert.equal(b.dws.did('profile switch').length, 1); assert.deepEqual(b.dws.did('auth logout'), []); assert.ok(b.dws.did('auth').every((l) => !l.startsWith('auth logout') || l.includes('--profile'))); clean(b); assert.ok(!b.logs().includes(TWO.corp_id) && !b.logs().includes(TWO.user_id))
 })
-test('退出：指明是谁，退完回到登录那一屏；没登录时说没登录', async () => {
-  const b = await pc({ in: [OTHER, ME] }); await b.is('认出来', (l) => l.who); assert.deepEqual(await b.ask('login.out'), { ok: true, message: '已退出当前钉钉账号' }); assert.deepEqual(b.dws.inside(), ['小乙']); assert.equal((await b.state()).login.who!.name, '小乙')
-  await b.ask('login.out'); const s = await b.state(); assert.deepEqual([s.login.who, s.view.at], [null, 'login']); assert.equal((await b.ask('login.out')).ok, false); assert.ok(b.dws.did('auth logout').every((l) => l.includes('--profile')))
+test('默认账号没换回来：写进最近问题，点一次换好就没了；原来的过期了就不换回去', async () => {
+  const b = await pc({ in: [ME], login: TWO, next: 'ok', noSwitch: true }); await b.is('认出来', (l) => l.who); await b.ask('login.start'); await b.at('SUCCESS'); assert.equal(b.dws.now(), '第二公司'); const s = await b.is('说没换成', (_, x) => x.issues.some((i) => !i.endAt)); assert.match(s.issues[0]!.msg, /默认账号没换回「假公司」/); assert.match(b.logs(), /默认账号换成「假公司」失败：.*它说：换不了/)
+  b.dws.set({ noSwitch: false }); const r = await b.ask('login.prefer', { key: s.login.all.find((x) => x.org === '假公司')!.key }); assert.deepEqual([r.ok, r.message, b.dws.now()], [true, '默认账号已换成「假公司」', '假公司']); await b.is('没了', (_, x) => !x.issues.some((i) => !i.endAt)); await b.close()
+  const c = await pc({ in: [{ ...ME, state: 'gone' }], login: TWO, next: 'ok' }); await c.is('查过了', (l) => l.checked && l.all.length); await c.ask('login.start'); await c.at('SUCCESS'); assert.deepEqual([c.dws.now(), c.dws.did('profile switch')], ['第二公司', []]); assert.match(c.logs(), /原来那一家的登录过期了，不换回去/)
+})
+test('退出：只退指明的那一家，退默认的以后有新的默认，dws 没选就选剩下的里面最早登录的；都退了回到登录那一屏', async () => {
+  const b = await pc({ in: [{ ...TWO, since: '2026-01-03T00:00:00Z' }, { ...THREE, since: '2026-01-02T00:00:00Z' }, { ...ME, since: '2026-01-04T00:00:00Z' }], noNext: true }); const s = await b.is('认出来', (l) => l.all.length === 3), key = (org: string) => s.login.all.find((x) => x.org === org)!.key; assert.equal(s.login.who!.org, '假公司')
+  assert.deepEqual(await b.ask('login.out', { key: key('假公司') }), { ok: true, message: '已退出「假公司」' }); assert.deepEqual([b.dws.now(), b.dws.inside().length, b.dws.did('auth logout')], ['第三公司', 2, [`auth logout --profile ${idOf(ME)} | direct,zh`]]); assert.match(b.logs(), /要退出「假公司」：人点的，别的 2 家不动/); assert.match(b.logs(), /默认账号要从没有换成「第三公司」，因为退出的「假公司」是默认账号，dws 没有选新的，选剩下的里面最早登录的/)
+  await b.ask('login.out', { key: key('第二公司') }); assert.equal(b.dws.now(), '第三公司'); assert.equal((await b.state()).view.at, 'list'); assert.deepEqual(await b.ask('login.out'), { ok: true, message: '已退出当前钉钉账号' }); const t = await b.state(); assert.deepEqual([t.login.who, t.login.all, t.view.at], [null, [], 'login']); assert.equal((await b.ask('login.out')).ok, false); assert.ok(b.dws.did('auth logout').every((l) => l.includes('--profile')))
+})
+test('名单怎么认：短的过期不算过期；读不出来的照原来的；没写是谁的不要；同名的公司带上人名', async () => {
+  const p = (x: object) => ({ corpId: 'c1', corpName: '甲公司', userId: 'u1', userName: '小测', status: 'active', isCurrent: true, ...x }), later = new Date(Date.now() + 1e9).toISOString(), past = new Date(Date.now() - 1e9).toISOString(), one = (x: object) => readList([p(x)], []).all[0]?.state
+  assert.deepEqual([one({}), one({ status: 'expired', refreshExpAt: later }), one({ status: 'expired', refreshExpAt: past }), one({ status: 'revoked' }), one({ status: 'unavailable' }), one({ userId: '' }), one({ refreshExpAt: '0001-01-01T00:00:00Z' })], ['ok', 'ok', 'expired', 'expired', undefined, undefined, 'ok'])
+  const was = readList([p({})], []).all, kept = readList([p({ status: 'unavailable' })], was); assert.deepEqual([kept.all[0]!.state, kept.odd.length], ['ok', 1]); assert.deepEqual(readList([p({}), p({ userId: 'u2', userName: '小乙', isCurrent: false })], []).all.map((x) => x.label), ['甲公司（小测）', '甲公司（小乙）'])
+})
+test('认主人：对着登录着的每一家认，机器人建在不是默认的那家也认得出；都对不上就不认', async () => {
+  const b = await pc({ in: [TWO, ME] }, {}, [BARE]); await b.is('认出来', (l) => l.all.length === 2); b.push('你好', { senderCorpId: 'corp-else', senderStaffId: ME.user_id, conversationId: 'c1' }); await b.said(); assert.equal(b.config().bindings[0].owner, null); b.push('是我。', { senderCorpId: TWO.corp_id, senderStaffId: TWO.user_id, conversationId: 'c2' }); assert.match((await b.letter()).body, /是主人本人/); await until('记下', () => b.config().bindings[0].owner?.staffId === TWO.user_id); assert.match(b.logs(), /公司和人都和这台电脑的钉钉登录一样，是「第二公司」/)
 })
 test('登录状态读不出来，不当成没登录，也不去出码', async () => {
-  const b = await pc({ status: { success: true, authenticated: false, reason: 'keychain_unavailable' } }); await b.is('查过了', (l) => l.checked); await b.open(); await quiet(200); assert.equal((await b.state()).view.at, 'list'); assert.deepEqual(b.dws.did('auth login'), []); assert.match(b.logs(), /查不清钉钉登录着没有：keychain_unavailable/)
+  const b = await pc({ in: [{ ...ME, state: 'unavailable' }] }); await b.is('查过了', (l) => l.checked); await b.open(); await quiet(200); assert.equal((await b.state()).view.at, 'list'); assert.deepEqual(b.dws.did('auth login'), []); assert.match(b.logs(), /查不清钉钉登录着没有，.*「假公司」的登录读不出来/)
 })
 test('没有登录工具：下载、核对、放到默认位置，再出码；校验不对的不用；没网说没网；那里有别的东西不盖掉', async () => {
   const d = fakeDws(), m = await fakeMirror(d.code), b = await pc({}, { dwsCli: '', npmBase: m.base })
@@ -73,7 +89,6 @@ test('没有登录工具：下载、核对、放到默认位置，再出码；�
   } finally { m.close(); rmSync(PLACE, { force: true }) }
   await b.close(); const off = await pc({}, { dwsCli: '', npmBase: m.base }); await off.ask('login.start'); await off.at('OFFLINE'); assert.match(off.logs(), /查登录工具的版本第 2 次失败：.*ECONNREFUSED/)
 })
-const BARE = B('x1', CLIENT, 'b1', { owner: null }), SAY = { senderCorpId: ME.corp_id, senderNick: '小测' }
 test('手动连接的机器人：第一条私聊的公司和人都和登录一样，就是主人，那句话照样答；后面的不再问', async () => {
   const b = await pc({ in: [ME] }, {}, [BARE]); await b.is('认出来', (l) => l.who); b.push('帮我看看。', SAY); b.push('还有这个。', SAY); const s = await b.letter(); assert.match(s.body, /帮我看看。[\s\S]*还有这个。/); answer(b.dir, s, '好的'); assert.match(await b.said().then((x) => x.text), /好的/)
   const o = await until('记下主人', () => b.config().bindings[0].owner); assert.deepEqual([o.staffId, o.name], [ME.user_id, '小测']); assert.match(b.logs(), /公司和人都和这台电脑的钉钉登录一样/); clean(b)

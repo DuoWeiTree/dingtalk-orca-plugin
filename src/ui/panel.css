@@ -1265,3 +1265,32 @@ html.dark .qr-overlay {
   .pop-foot { justify-content: flex-end; }
 }
 @container panel (min-width: 680px) { .auto-strip { padding: 8px 22px; } }
+
+/* 登录着几家：一家一行（原型 multi-org，方案 A） */
+.org-stack { background: var(--bg-surface); border-bottom: 1px solid var(--border); flex-shrink: 0; position: relative; }
+.org-stack-head { padding: 7px 14px 5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.org-stack-title { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+.org-stack-actions { display: flex; align-items: center; gap: 4px; }
+.org-add-btn { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px; border-radius: var(--radius-xs); font-size: 11.5px; font-weight: 500; color: var(--accent); background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-surface); transition: background 120ms, color 120ms; }
+.org-add-btn:hover { background: linear-gradient(var(--accent-soft-strong), var(--accent-soft-strong)), var(--bg-surface); color: var(--accent-hover); }
+.org-list { display: flex; flex-direction: column; padding: 0 8px 7px; gap: 2px; }
+.org-row { position: relative; padding: 5px 6px; border-radius: 7px; display: flex; flex-direction: column; gap: 5px; transition: background 120ms; }
+.org-row:hover { background: var(--bg-hover); }
+.org-row.is-issue { background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--bg-surface); }
+.org-row.is-warn { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-surface); }
+.org-row .popover-menu { top: 30px; right: 2px; }
+.org-row-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 24px; }
+.org-row-main { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+.org-name { font-size: 12.5px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.default-tag, .quiet-tag { height: 18px; padding: 0 6px; border-radius: var(--radius-pill); font-size: 10.5px; font-weight: 600; display: inline-flex; align-items: center; flex-shrink: 0; }
+.default-tag { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-surface); color: var(--accent); }
+.quiet-tag { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-surface); color: var(--warn); }
+.org-issue-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-left: 14px; }
+.org-issue-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.org-inline-status { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.org-inline-status.danger { color: var(--danger); }
+.org-inline-status.warn { color: var(--warn); }
+.org-why { font-size: 11px; line-height: 1.4; color: var(--text-secondary); overflow-wrap: anywhere; }
+.org-issue-bar .btn { flex-shrink: 0; }
+@container panel (max-width: 295px) { .org-stack-head { padding: 7px 10px 4px; } .org-list { padding: 0 6px 6px; } .org-add-label { display: none; } .org-add-btn { padding: 0 6px; } }
+@container panel (min-width: 680px) { .org-stack-head { padding-left: 22px; padding-right: 22px; } .org-list { padding: 0 16px 8px; } }

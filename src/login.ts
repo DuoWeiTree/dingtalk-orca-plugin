@@ -1,13 +1,17 @@
-// 钉钉登录：整台电脑共用一份，由 dws 保管，这里不碰登录文件。查谁登录着、扫码、换账号、退出。
+// 钉钉登录：整台电脑共用，由 dws 保管，这里不碰登录文件。可以同时登录几家公司：扫码是再加一家，不退别家；退出只退指明的那一家。
+// 默认账号是没写明哪一家时 dws 用的。插件自己的每条命令都写明，不靠它；bot 直接用 dws 时靠它，所以登录完要把它换回原来的。
 import { findDws, how, installDws, installSkills, Offline, reason, runDws } from './dws'
 import type { Options } from './fields'
 import { explain, span, type Log } from './log'
 import type { Done, Login, LoginStep } from './protocol'
 import { qrPath } from './qr'
+import { accountKey } from './store/inbox'
 /** 拿一个人和这台电脑的钉钉登录对，对出来怎样，why 写进日志。 */
 export type Match = { is: 'me' | 'other' | 'unknown'; why: string }
 export type Who = { corpId: string; userId: string; name: string; org: string }
-type Status = { authenticated?: boolean; refresh_token_valid?: boolean; reason?: string; corp_id?: string; corp_name?: string; user_id?: string; user_name?: string; refresh_expires_at?: string }
+/** 登录着的一家。key 是给界面和文件用的代号；label 是写给人看的，几家同名时带上人名；expired 是登录过期了，要重新扫码；until 是登录到什么时候，不知道就是 0。 */
+export type Entry = Who & { key: string; label: string; current: boolean; state: 'ok' | 'expired'; until: number; /** 什么时候登录的，不知道就是 0。 */ since: number }
+type Row = { lastLoginAt?: string; corpId?: string; corpName?: string; userId?: string; userName?: string; status?: string; refreshExpAt?: string; isCurrent?: boolean }
 /** dws 最多只等这么久，不管二维码自己写着多久有效。 */
 const LONGEST = 600000
 /** 从 dws 说的话里取扫码地址和有效期。只认地址本身，不认前后的字。 */
@@ -48,58 +52,83 @@ export const told = (err: string): string => {
   const lines = err.replace(/\x1b\[[0-9;]*m/g, '').split(/^\{|\{(?=\n {2}"error")/m)[0]!.split(/[\r\n]+/).map((l) => l.replace(/\s*\(\d+s\/\d+s\)/, '').trim()).filter((l, i, a) => l && l !== a[i - 1]), at = lines.map((l) => /等待用户授权|等待授权中/.test(l)).lastIndexOf(true)
   return lines.slice(at + 1).filter((l) => !/https?:|user_code/.test(l)).map((l) => l.replace(/(组织主管理员[：:]).+/, '$1（名字写在面板上）').slice(0, 200)).slice(-12).join(' ／ ')
 }
-export function createLogin(o: { options: () => Options; log: Log; changed: (l: Login) => void; /** 每次查清楚登录着的是谁，都说一声。 */ who: (w: Who | null) => void; /** 要退出之前：先停下在用这份登录的，返回的函数在退完以后叫。 */ before: () => Promise<() => void>; /** 用平时的浏览器打开，打不开返回 false。 */ browse: (url: string) => Promise<boolean> }) {
-  const { log } = o; let now: Login = { checked: false, who: null, step: null }, me: Who | null = null, count = 0, going: { n: number; stop: AbortController; at: number } | null = null, lookedAt = 0, looking: Promise<boolean> | null = null, dead = false, said = '', until = 0
+/** dws 说的那份名单，整理成登录着的几家。was 是上次的：有一家这次读不出来（密码库锁着），原来怎样还怎样。odd 是没法用的，写进日志。 */
+export function readList(rows: Row[], was: Entry[], now = Date.now()): { all: Entry[]; odd: string[] } {
+  const odd: string[] = [], all = rows.flatMap((p): Entry[] => {
+    const { corpId = '', userId = '', status = '' } = p, org = p.corpName ?? '', key = accountKey(corpId, userId), old = was.find((x) => x.key === key)
+    if (!corpId || !userId) { odd.push(`「${org || '没写名字的公司'}」没写是哪个人，用不了`); return [] }
+    if (status === 'unavailable') { odd.push(`「${org}」的登录读不出来${old ? '，先照原来的' : ''}`); return old ? [{ ...old, current: !!p.isCurrent }] : [] }
+    const until = Math.max(0, Date.parse(p.refreshExpAt ?? '') || 0) // 它说的 expired 是短的那个过期了，平常会自己续；到了这个时候才是真要重新登录
+    return [{ corpId, userId, name: p.userName || '没有名字', org, key, label: org || '没写名字的公司', current: !!p.isCurrent, state: status === 'revoked' || (until > 0 && until < now) ? 'expired' : 'ok', until, since: Math.max(0, Date.parse(p.lastLoginAt ?? '') || 0) }]
+  })
+  return { all: all.map((x) => (all.some((y) => y !== x && y.label === x.label) ? { ...x, label: `${x.label}（${x.name}）` } : x)), odd }
+}
+export function createLogin(o: { options: () => Options; log: Log; changed: (l: Login) => void; /** 每次查清楚登录着哪几家，都说一声。 */ who: (all: Entry[]) => void; /** 要退出这一家之前：先停下在用它的，返回的函数在退完以后叫。 */ before: (key: string) => Promise<() => void>; /** 用平时的浏览器打开，打不开返回 false。 */ browse: (url: string) => Promise<boolean> }) {
+  const { log } = o; let now: Login = { checked: false, who: null, all: [], step: null }, list: Entry[] = [], /** 最近一次查，没有一家读不出来的。 */ clear = true, count = 0, going: { n: number; stop: AbortController; at: number } | null = null, lookedAt = 0, looking: Promise<boolean> | null = null, dead = false, said = '', /** 默认账号没换成，本来该是哪家。 */ stray: { key: string; label: string } | null = null
   const show = (p: Partial<Login>): void => { now = { ...now, ...p }; if (!dead) o.changed(now) }
   const step = (n: number, p: Partial<LoginStep>): void => { if (now.step?.n === n) show({ step: { ...now.step, ...p } }) }
-  const same = (a: Who | null, b: Who | null): boolean => a?.corpId === b?.corpId && a?.userId === b?.userId
-  /** 查谁登录着。只读：不联网，不续期，不和别的程序抢。返回这次查清楚了没有。 */
+  const good = (): Entry[] => list.filter((x) => x.state === 'ok'), /** 面板上显示的、没说退哪家时退的：默认的那一家。它不能用了，就是第一家能用的。 */ main = (): Entry | null => good().find((x) => x.current) ?? good()[0] ?? null
+  function update(all: Entry[]): void {
+    list = all; if (stray && all.some((x) => x.key === stray!.key && x.current)) stray = null; if (stray && !all.some((x) => x.key === stray!.key)) stray = null; o.who(all); const w = main(), next = { who: w && { name: w.name, org: w.org }, all: all.map(({ key, org, name, current, state, until }) => ({ key, org, name, current, state, until })) }
+    if (!now.checked || JSON.stringify([now.who, now.all]) !== JSON.stringify([next.who, next.all])) show({ checked: true, ...next })
+  }
+  /** 查登录着哪几家。只读：不联网，不续期。返回这次查清楚了没有。 */
   async function ask(): Promise<boolean> {
     lookedAt = Date.now(); const cli = findDws(o.options().dwsCli), note = (s: string): void => { if (s !== said) { said = s; log.say(s) } }
-    if (!cli) { me = null; until = 0; o.who(null); note('这台电脑上还没有登录工具 dws'); if (!now.checked || now.who) show({ checked: true, who: null }); return true }
-    const args = ['auth', 'status', '--readonly', '-f', 'json'], r = await runDws(cli, args, 15000).done; let s: Status
-    try { if (r.code !== 0) throw new Error(reason(r)); s = JSON.parse(r.out) as Status } catch (e) { note(`查钉钉登录失败：${cli} auth status，${r.bad ? explain(r.bad) : `退出码 ${r.code}`}，${explain(e)}`); if (!now.checked) show({ checked: true }); return false }
-    if (!s.authenticated && s.reason && s.reason !== 'token_refresh_failed') { note(`查不清钉钉登录着没有：${s.reason}，${cli}`); if (!now.checked) show({ checked: true }); return false } // 读不出来不等于没登录，原来怎样还怎样
-    const was = me; me = s.authenticated && s.corp_id && s.user_id ? { corpId: s.corp_id, userId: s.user_id, name: s.user_name || '没有名字', org: s.corp_name ?? '' } : null
-    if (me) { log.hideId(me.corpId); log.hideId(me.userId) }
-    until = me ? Date.parse(s.refresh_expires_at ?? '') || 0 : 0; o.who(me)
-    note(me ? `钉钉登录着：公司 ${me.corpId}，用的是 ${cli}` : `钉钉没登录，用的是 ${cli}`)
-    if (!now.checked || !same(was, me) || now.who?.name !== me?.name) show({ checked: true, who: me && { name: me.name, org: me.org } }); return true
+    if (!cli) { update([]); note('这台电脑上还没有登录工具 dws'); return true }
+    const args = ['profile', 'list', '-f', 'json'], r = await runDws(cli, args, 15000).done; let rows: Row[]
+    try { if (r.code !== 0) throw new Error(reason(r)); const x = JSON.parse(r.out) as { profiles?: Row[] }; if (!Array.isArray(x.profiles)) throw new Error('回应里没有名单'); rows = x.profiles } catch (e) { note(`查钉钉登录失败：${cli} profile list，${r.bad ? explain(r.bad) : `退出码 ${r.code}`}，${explain(e)}`); if (!now.checked) show({ checked: true }); return false }
+    for (const x of rows) for (const id of [x.corpId, x.userId]) if (id) log.hideId(id)
+    const { all, odd } = readList(rows, list); clear = !odd.length; const bad = odd.length ? `。${odd.join('；')}` : ''
+    if (!all.length && odd.length) { note(`查不清钉钉登录着没有，用的是 ${cli}${bad}`); if (!now.checked) show({ checked: true }); return false } // 读不出来不等于没登录
+    update(all); note(all.length ? `钉钉登录着${all.length > 1 ? ` ${all.length} 家` : ''}：${all.map((x) => `「${x.label}」公司 ${x.corpId}${x.current && all.length > 1 ? '（默认）' : ''}${x.state === 'expired' ? '（登录过期了）' : ''}`).join('、')}，用的是 ${cli}${bad}` : `钉钉没登录，用的是 ${cli}`); return true
   }
   const look = (): Promise<boolean> => (looking ??= ask().finally(() => { looking = null }))
   const fresh = async (): Promise<boolean> => { await looking; return look() }
-  async function out(cli: string, w: Who): Promise<Error | null> {
-    const resume = await o.before(); try { return await quit(cli, w) } finally { await fresh(); resume() }
+  async function out(cli: string, w: Entry): Promise<Error | null> {
+    const resume = await o.before(w.key); try { return await quit(cli, w) } finally { await fresh(); await settle(cli, w); resume() }
   }
-  async function quit(cli: string, w: Who): Promise<Error | null> {
+  async function quit(cli: string, w: Entry): Promise<Error | null> {
     const args = ['auth', 'logout', '--profile', `${w.corpId}:${w.userId}`], r = await runDws(cli, args, 30000).done // 一定指明是谁，不指明会把所有账号都退掉
-    log.say(`退出钉钉账号${r.code === 0 ? '成功' : '失败'}：${how(cli, args, r)}${r.code === 0 ? '' : `，它说：${reason(r)}`}`); return r.code === 0 ? null : new Error(reason(r))
+    log.say(`退出「${w.label}」${r.code === 0 ? '成功' : '失败'}：${how(cli, args, r)}${r.code === 0 ? '' : `，它说：${reason(r)}`}`); return r.code === 0 ? null : new Error(reason(r))
+  }
+  /** 把默认账号换成这一家。 */
+  async function turnTo(cli: string, w: Entry, why: string): Promise<Error | null> {
+    const from = list.find((x) => x.current)?.label, args = ['profile', 'switch', `${w.corpId}:${w.userId}`]; log.say(`默认账号要从${from ? `「${from}」` : '没有'}换成「${w.label}」，因为${why}`); const r = await runDws(cli, args, 30000).done; await fresh(); const bad = r.code !== 0 ? reason(r) : list.some((x) => x.key === w.key && x.current) ? '' : '它说成了，查下来没有换'
+    stray = bad ? { key: w.key, label: w.label } : null; log.say(`默认账号换成「${w.label}」${bad ? '失败' : '成功'}：${how(cli, [...args.slice(0, 2), '-'], r)}${bad && `，${r.code ? '它说：' : ''}${bad}`}`); return bad ? new Error(bad) : null
+  }
+  /** 退掉的是默认那一家：dws 会自己换成别家；它没换的话，这里补选一家，不然 bot 直接用 dws 会失败。 */
+  async function settle(cli: string, w: Entry): Promise<void> {
+    if (!w.current || list.some((x) => x.key === w.key)) return; const next = list.find((x) => x.current), first = [...good()].sort((a, b) => a.since - b.since)[0] // 剩下的里面最早登录的
+    if (next) log.say(`退出的「${w.label}」是默认账号，dws 已经把默认换成「${next.label}」`); else if (first) await turnTo(cli, first, `退出的「${w.label}」是默认账号，dws 没有选新的，选剩下的里面最早登录的`)
   }
   async function scan(n: number, stop: AbortSignal, web: boolean): Promise<void> {
-    await fresh(); const old = me; if (stop.aborted) return
+    await fresh(); const had = good().length, old = list.find((x) => x.current); if (stop.aborted) return
     let cli = findDws(o.options().dwsCli)
     if (!cli) {
       if (o.options().dwsCli) throw new Error(`设置里写的登录工具用不了：${o.options().dwsCli}`)
       step(n, { status: 'TOOL' }); cli = await installDws(o.options(), log, stop); await fresh() // 文件可能是别人留下的：装好以后再看一眼是不是本来就登录着
-      if (stop.aborted) return; if (me && !old) { step(n, { status: 'SUCCESS' }); return }
+      if (stop.aborted) return; if (main() && !had) { step(n, { status: 'SUCCESS' }); return }
     }
     step(n, { status: 'CODE' }); let got = false, bad = false
     const args = ['auth', 'login', ...(web ? [] : ['--device']), '--no-browser'], run = runDws(cli, args, LONGEST + 120000, (all) => {
       if (web) { page(n, all); return }
       const l = got ? null : readLink(all)
-      if (l) { got = true; const code = new URL(l.url).searchParams.get('user_code'); if (code) log.hideSecret(code); links.set(n, l.url); log.say(`登录二维码好了，${Math.min(l.seconds, LONGEST / 1000)} 秒内有效`); step(n, { status: 'WAITING', qr: qrPath(l.url), expiresAt: Date.now() + Math.min(l.seconds * 1000, LONGEST) }) }
+      if (l) { got = true; const code = new URL(l.url).searchParams.get('user_code'); if (code) log.hideSecret(code); links.set(n, l.url); log.say(`登录二维码好了：dws 最多等 ${LONGEST / 1000} 秒，过了就要换一个码。钉钉写的有效期是 ${l.seconds} 秒${l.seconds * 1000 > LONGEST ? '，等不到那么久' : ''}`); step(n, { status: 'WAITING', qr: qrPath(l.url), expiresAt: Date.now() + Math.min(l.seconds * 1000, LONGEST) }) }
       const lost = all.lastIndexOf('网络错误，继续重试') > all.lastIndexOf('等待用户授权'); if (got && lost !== bad) { bad = lost; log.say(lost ? '等扫码登录：现在问不到结果，dws 在重试' : '等扫码登录：又问得到结果了'); step(n, { message: lost ? '现在问不到结果（连不上网络），会一直重试' : '' }) }
     }), kill = (): void => { run.child.kill() }
     stop.addEventListener('abort', kill, { once: true }); const r = await run.done; stop.removeEventListener('abort', kill); links.delete(n)
     if (stop.aborted) return
     if (r.code !== 0) {
-      const f = (web ? readWebFailure : readFailure)(reason(r), r.err); log.say(`登录没成：${how(cli, args, r)}，归为 ${f.status}，它说：${reason(r)}。${f.status === 'DENIED' || f.status === 'LIMITED' ? 'dws 没说授权到了哪家公司。' : ''}扫码以后的原话：${told(r.err) || '没有'}`)
+      const f = (web ? readWebFailure : readFailure)(reason(r), r.err); log.say(`登录没成：${how(cli, args, r)}，归为 ${f.status}，它说：${reason(r)}。${f.status === 'EXPIRED' ? `括号里的是钉钉写的有效期，实际等了 ${span(r.ms)}。` : ''}${f.status === 'DENIED' || f.status === 'LIMITED' ? 'dws 没说授权到了哪家公司。' : ''}扫码以后的原话：${told(r.err) || '没有'}`)
       step(n, { ...f, link: '', message: log.mask(f.message), ...(f.status !== 'EXPIRED' && { qr: null }) }); return
     }
-    if (!await fresh() || !me) { log.say(`登录命令说成了，但查下来还没登录：${how(cli, args, r)}`); step(n, { status: 'ERROR', qr: null, message: '钉钉说登录好了，但这台电脑上没查到，请再试一次' }); return }
-    log.say(`登录成功：${how(cli, args, r)}，授权到的公司：${me.org || 'dws 没说是哪家'}`)
-    if (old && !same(old, me)) await out(cli, old) // 新的成了才退旧的，中途放弃不影响原来的
-    await installSkills(cli, log); step(n, { status: 'SUCCESS', qr: null, link: '' })
+    const known = await fresh(), added = list.find((x) => x.current && x.state === 'ok') // 刚登录的那一家，dws 一定会把它变成默认的
+    if (!known || !added) { log.say(`登录命令说成了，但查下来还没登录：${how(cli, args, r)}`); step(n, { status: 'ERROR', qr: null, message: '钉钉说登录好了，但这台电脑上没查到，请再试一次' }); return }
+    log.say(`登录成功：${how(cli, args, r)}，授权到的公司：${added.org || 'dws 没说是哪家'}，现在一共登录着 ${good().length} 家`)
+    const before = old && old.key !== added.key ? list.find((x) => x.key === old.key) : undefined // 默认账号不能因为多登录一家就悄悄变了
+    if (before?.state === 'ok') await turnTo(cli, before, `刚登录了「${added.label}」，dws 把默认换成了它，换回原来的`); else if (before) log.say(`默认账号从「${before.label}」变成「${added.label}」：原来那一家的登录过期了，不换回去`)
+    await installSkills(cli, log); step(n, { status: 'SUCCESS', qr: null, link: '', who: { name: added.name, org: added.org } })
   }
   /** 浏览器登录：拿到网址就打开，以后跟着 dws 说的换屏。屏幕上写的 600 秒不能信，它一共只等 6 分钟。 */
   function page(n: number, all: string): void {
@@ -112,7 +141,7 @@ export function createLogin(o: { options: () => Options; log: Log; changed: (l: 
   /** 不等了。为什么、等了多久，当场就记，插件马上要停也来得及。 */
   const cancel = (why: string): void => { if (!going) return; log.say(`登录取消了：${why}，等了 ${span(Date.now() - going.at)}，停在 ${now.step?.status ?? '没有开始'}`); going.stop.abort(); going = null }
   return {
-    now: (): Login => now, look, /** 登录到什么时候为止，不知道就是 0。dws 平常会自己续。 */ until: (): number => until,
+    now: (): Login => now, look, /** 登录着的几家，过期的也在里面。 */ all: (): Entry[] => list, /** 默认账号该是哪家却没换成；空的就是没事。 */ stray: (): string => stray?.label ?? '',
     /** 界面开着时隔一会儿看一次：可能有人在别处登录或退出了。 */
     here(): void { if (!going && Date.now() - lookedAt > 20000) void look() },
     link: (): string => (now.step && links.get(now.step.n)) ?? '',
@@ -122,17 +151,24 @@ export function createLogin(o: { options: () => Options; log: Log; changed: (l: 
       scan(n, mine.stop.signal, web).catch((e: unknown) => { if (mine.stop.signal.aborted) { log.say(`登录取消以后停下来了：${explain(e)}`); return } log.say(`登录没成：${explain(e)}`); step(n, { status: e instanceof Offline ? 'OFFLINE' : 'ERROR', qr: null, message: log.mask((e as Error).message) }) }).finally(() => { if (going === mine) going = null })
     },
     close(): void { cancel('点了返回'); show({ step: null }) },
-    async leave(): Promise<Done> {
-      cancel('要退出登录'); await fresh(); const cli = findDws(o.options().dwsCli); if (!cli || !me) return { ok: false, message: '现在没有登录' }
-      const bad = await out(cli, me); show({ step: null }); return bad ? { ok: false, message: log.mask(`没退成：${bad.message}`) } : { ok: true, message: '已退出当前钉钉账号' }
+    /** 退出一家。没说是哪家，就是面板上显示的那一家。 */
+    async leave(key = ''): Promise<Done> {
+      cancel('要退出登录'); await fresh(); const cli = findDws(o.options().dwsCli), w = key ? list.find((x) => x.key === key) : main() ?? list[0]; if (!cli || !w) return { ok: false, message: key && list.length ? '这一家已经不在登录名单里了' : '现在没有登录' }
+      log.say(`要退出「${w.label}」：人点的，别的 ${list.length - 1} 家不动`); const bad = await out(cli, w); show({ step: null }); return bad ? { ok: false, message: log.mask(`没退成：${bad.message}`) } : { ok: true, message: list.length ? `已退出「${w.label}」` : '已退出当前钉钉账号' }
     },
-    /** 这个人是不是登录着的人：公司和人都要对上。me 是；other 是同一家公司的别人；unknown 分不出，不许猜。
+    /** 换默认账号。 */
+    async prefer(key: string): Promise<Done> {
+      await fresh(); const cli = findDws(o.options().dwsCli), w = list.find((x) => x.key === key); if (!cli || !w) return { ok: false, message: '这一家已经不在登录名单里了' }
+      if (w.state !== 'ok') return { ok: false, message: `「${w.label}」的登录过期了，请先重新扫码` }; if (w.current) return { ok: true, message: '' }
+      const bad = await turnTo(cli, w, '人点的'); return bad ? { ok: false, message: log.mask(`没换成：${bad.message}`) } : { ok: true, message: `默认账号已换成「${w.label}」` }
+    },
+    /** 这个人是不是登录着的人：和登录着的每一家对，公司和人都要对上。me 是；other 是同一家公司的别人；unknown 分不出，不许猜。
      *  说是之前总要现查一次，免得刚退出了还认；careful：说不是之前也现查。 */
     async whois(corpId: string, staffId: string, careful = false): Promise<Match> {
       if (!corpId || !staffId) return { is: 'unknown', why: `钉钉没给${corpId ? '人员' : '公司'}编号` }
-      const judge = (): Match => (!me ? { is: 'unknown', why: '这台电脑没有登录钉钉' } : me.corpId !== corpId ? { is: 'unknown', why: '公司和这台电脑的钉钉登录不一样' } : me.userId !== staffId ? { is: 'other', why: '公司一样，人不是登录着的那个' } : { is: 'me', why: '公司和人都和这台电脑的钉钉登录一样' })
+      const judge = (): Match => { const all = good(), mine = all.filter((x) => x.corpId === corpId); return !all.length ? { is: 'unknown', why: '这台电脑没有登录钉钉' } : !mine.length ? { is: 'unknown', why: `公司和这台电脑的钉钉登录不一样${all.length > 1 ? `，${all.length} 家都对不上` : ''}` } : mine.some((x) => x.userId === staffId) ? { is: 'me', why: `公司和人都和这台电脑的钉钉登录一样${all.length > 1 ? `，是「${mine[0]!.org}」` : ''}` } : { is: 'other', why: '公司一样，人不是登录着的那个' } }
       if (now.checked && !careful && judge().is !== 'me') return judge()
-      return await fresh() ? judge() : { is: 'unknown', why: '这次没查清钉钉登录' }
+      if (!await fresh()) return { is: 'unknown', why: '这次没查清钉钉登录' }; const m = judge(); return m.is === 'unknown' && !clear ? { is: 'unknown', why: `${m.why}，但有一家的登录读不出来` } : m
     },
     stop(): void { cancel('插件要停了'); dead = true }
   }

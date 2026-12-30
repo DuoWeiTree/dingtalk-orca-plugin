@@ -15,6 +15,7 @@ export const IM = 'user_im_message_receive_', MSG = [IM + 'o2o_all', IM + 'group
 /** 别的程序：在假的进程表里放一个。 */
 export const rival = (cmd = `dws event consume ${IM}group_all --flatten`): void => { mkdirSync(path.join(PROC, '4321'), { recursive: true }); writeFileSync(path.join(PROC, '4321/cmdline'), cmd.replaceAll(' ', '\0')); writeFileSync(path.join(PROC, '4321/stat'), '4321 (dws) S 1 1') }
 const quietLog = { say: () => {}, hideId: () => {}, hideSecret: () => {} } as never
+const ONE: Record<Exclude<Kind, 'mail'>, string> = { dm: 'receive_o2o', group: 'receive_group', at: 'receive_at', calendar: 'user_calendar', stamp: 'user_oa', todo: 'user_todo', video: 'user_meeting' }
 /** 一台已经在副驾驶、交给小甲、但一种都没开的电脑；new：刚装好，还没选过。 */
 export async function pc(plan: Plan = {}, options = {}, how: 'pilot' | 'auto' | 'new' = 'pilot') {
   if (how !== 'new') for (const w of [ME, OTHER]) { const x = await openInbox(dirOf(w), { name: w.user_name, org: w.corp_name }, quietLog); x.set('mode', how === 'auto' ? 'auto' : 'copilot'); x.set('bot', JSON.stringify({ id: 'b1', name: '小甲' })); x.set('kinds', '-'); x.close() }
@@ -22,7 +23,11 @@ export async function pc(plan: Plan = {}, options = {}, how: 'pilot' | 'auto' | 
   const sql = (q: string, w = ME): Record<string, unknown>[] => { const db = new DatabaseSync(path.join(dirOf(w), 'inbox.db'), { readOnly: true }); try { return db.prepare(q).all().map((x) => ({ ...x })) } finally { db.close() } }
   const set = (k: Kind, on: boolean) => b.ask('event.set', { id: k, on }), rows = (t: string, n: number) => until(`${t} 有 ${n} 行`, () => { const r = sql(`SELECT * FROM ${t}`); return r.length === n && r })
   await until('认出是谁', async () => (await b.state()).login.who); const mode = (m: string, botId = 'b1', agreed = true) => b.ask('event.mode', { mode: m, botId, agreed }), news = () => b.sent().filter((x) => x.body.includes('【主人在钉钉里收到的】'))
-  return { ...b, dws: d, mode, news, row, is, sql, set, rows, open: async (...ks: Kind[]) => { for (const k of ks) await set(k, true); for (const k of ks) await is(k, 'on') } }
+  return { ...b, dws: d, mode, news, row, is, sql, set, rows,
+    /** 一种一种点开，不等合并。 */
+    tap: async (...ks: Kind[]) => { for (const k of ks) await set(k, true); for (const k of ks) await is(k, 'on') },
+    /** 打开这几种，等到分开开着的合成一个、又连上、补完：合的那一下先关后开，这时候喂的消息只能从聊天记录里补。 */
+    open: async (...ks: Kind[]) => { for (const k of ks) await set(k, true); for (const k of ks) await is(k, 'on'); const n = ks.filter((k) => k !== 'mail').length; if (n > 1) { await until('合成一个，又连上了', () => { const l = d.live().filter((x) => !x.includes('user_mail')), t = b.logs(), done = t.slice(t.lastIndexOf('：连上了')); return l.length === 1 && ks.every((k) => k === 'mail' || l[0]!.includes(ONE[k])) && t.lastIndexOf('：连上了') > t.lastIndexOf('：开始，第') && ([['dm', '私聊消息'], ['group', '群消息'], ['at', '@我的消息']] as const).every(([k, name]) => !ks.includes(k) || new RegExp(`补「[^」]*${name}[^」]*」断开期间的`).test(done)) }); for (const k of ks) await is(k, 'on') } } }
 }
 let n = 0
 export const next = (): number => ++n

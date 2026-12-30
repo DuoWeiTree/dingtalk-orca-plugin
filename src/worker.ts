@@ -4,13 +4,14 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CONNECTING, health, allFailed, machineProblems, overall, type Health, type Problem } from './checks'
+import { CONNECTING, health, machineProblems, overall, type Health, type Problem } from './checks'
 import { changeBinding, changeOptions, emptyConfig, isConfirmed, newBinding, readConfig, removeBinding, type Binding } from './config'
 import { checkCredentials, type Verdict } from './dingtalk/credentials'
 import { beginScan, waitScan, type End, type Robot } from './dingtalk/registration'
 import { findDws } from './dws'
 import { ACCESS_DEFAULTS, DEFAULTS, FIELDS, FILES, isOption, optionProblem, OUTSIDE, REPLY_MAX, SCANNER, WHO, wider, type Files, type Options, type Outside, type Who } from './fields'
-import { createEvents, isKind, isMode, NOTHING } from './events'
+import { createCompanies } from './companies'
+import { isKind, isMode, NOTHING } from './events'
 import { homePaths, prepareHome, type Home } from './home'
 import { createIssues, type Trouble } from './issues'
 import { createLogin } from './login'
@@ -56,7 +57,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** 开着的时候新发现的 bot，和发现的时间。null 是还没拿到过列表。 */
   let known: Map<string, number> | null = null, problems: Problem[] = [], spare: State['spare'] = [], version = 1, scans = 0
   const issues = createIssues(log)
-  let state: State = { checking: true, checkedAt: 0, overall: { text: '钉钉：正在检查', tone: 'neutral', tip: '钉钉：正在检查' }, problems: [], canKeep: false, rows: [], scan: null, view: { at: 'list' }, login: { checked: false, who: null, step: null }, issues: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], options: { ...DEFAULTS }, root: '' }
+  let state: State = { checking: true, checkedAt: 0, overall: { text: '钉钉：正在检查', tone: 'neutral', tip: '钉钉：正在检查' }, problems: [], canKeep: false, rows: [], scan: null, view: { at: 'list' }, login: { checked: false, who: null, all: [], step: null }, issues: [], companies: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], options: { ...DEFAULTS }, root: '' }
   const crashed = (e: unknown): void => { log.say(`插件自己出错，要退出了：${explain(e)} ${(e as Error)?.stack ?? ''}`); run?.crashed(e) }
   process.on('uncaughtExceptionMonitor', crashed) // 只记下来，照样退出，由 Orca 拉起
   stop = async () => { alive = false; skill.drop(); /* 最先做，是同步的：Orca 最多等两秒，后面的慢了、出错了都不能耽误它 */ login.stop(); clearInterval(guard); clearTimeout(soon); watcher.stop(); process.off('uncaughtExceptionMonitor', crashed); parting?.(); scanning?.abort(); await Promise.all([web.stop(), query.stop(), events.stop(), ...[...links.values()].map((x) => x.link.stop(1500))]); run?.stopped() }
@@ -76,19 +77,19 @@ export default function activate(orca: OrcaWorkerApi): void {
   let panelAt = 0, greeted = false
   /** 刚启动、第一次检查还没做完时 state 里还是默认值，所以直接读设置文件。 */
   const settings = (): Options => { try { return load().options } catch (e) { log.say(`登录时读设置失败，先用上次的：${explain(e)}`); return state.options } }
-  const login = createLogin({ options: settings, log, changed: (l) => { show({ login: l }); refresh() }, who: (w) => events.account(w), before: () => events.hold(), browse: (url) => openUrl(url, '登录网页', log) })
-  const events = createEvents({ options: () => state.options, bot: (id) => (bots.ok ? bots.bots.find((x) => !x.server && x.id === id) ?? null : undefined), robots: () => [...facts.values()].flatMap((f) => (f.b.robot?.name ? [f.b.robot.name] : [])), onPaused: () => { void lookAgain('交提醒时发现 bot 暂停了，') }, limits: () => (state.checkedAt && !state.problems.some((p) => p.id === 'home') ? state.options : null), cli: () => findDws(settings().dwsCli), log, changed: refresh, moved: () => place(), look: () => { void login.look() } })
+  const login = createLogin({ options: settings, log, changed: (l) => { show({ login: l }); refresh() }, who: (all) => events.signed(all), before: (key) => events.hold(key), browse: (url) => openUrl(url, '登录网页', log) })
+  const events = createCompanies({ file: () => (home ?? homePaths()).personal, options: () => state.options, bot: (id) => (bots.ok ? bots.bots.find((x) => !x.server && x.id === id) ?? null : undefined), robots: () => [...facts.values()].flatMap((f) => (f.b.robot?.name ? [f.b.robot.name] : [])), onPaused: () => { void lookAgain('交提醒时发现 bot 暂停了，') }, limits: () => (state.checkedAt && !state.problems.some((p) => p.id === 'home') ? state.options : null), cli: () => findDws(settings().dwsCli), log, changed: refresh, moved: () => place(), look: () => { void login.look() } })
   const query = createQuery({ log, local: (t) => events.local(t) }), skill = createSkill({ log, src: path.join(HERE, 'skills', SKILL) })
   /** 查询口：监听着才有，停了就关。 */
-  const place = (): void => { void events.settled().then(async (on) => { if (!alive || !home) return; if (on) await query.start(home.ask); else await query.stop(false) }) }
+  const place = (): void => { void events.settled().then(async (on) => { if (!alive || !home) return; if (on) await query.start(home.ask); else await query.stop(false) }).catch((e: unknown) => log.say(`查询口该开还是该关，没弄成：${explain(e)}`)) }
   /** 刚启动时没登录，就停在登录那一屏。回了列表就不再自动跳。 */
   async function greet(): Promise<void> { if (greeted) return; greeted = true; if (await login.look() && alive && !login.now().who && state.view.at === 'list') { show({ view: { at: 'login' } }); begin() } }
   const begin = (): void => { const l = login.now(); if (state.view.at === 'login' && l.checked && !l.step && Date.now() - panelAt < 8000) login.start() }
   let bar = '', later: NodeJS.Timeout | undefined
   /** 现在有哪些问题：整台电脑的、每个连接的、最近没做成的。 */
   function troubles(linked: Fact[]): Trouble[] {
-    const until = login.until(), soon = until && until - Date.now() < EXPIRING ? new Date(until) : null
-    return [...(soon ? [{ key: 'login.until', source: '钉钉登录', level: 'warning' as const, badge: '快到期', msg: `${soon.getMonth() + 1} 月 ${soon.getDate()} 日到期，请重新扫码登录`, act: 'login' as const, botId: '', id: '' }] : []), ...events.troubles(), ...skill.troubles(), ...problems.map((p): Trouble => ({ key: p.id, source: p.title, level: p.tone === 'danger' ? 'danger' : 'warning', badge: '待处理', msg: `${p.detail}。${p.how}`.replace(/。。/g, '。'), act: 'retry', botId: '', id: '' })),
+    const all = login.all(), many = all.length > 1, soon = all.filter((x) => x.state === 'ok' && x.until && x.until - Date.now() < EXPIRING), day = (t: number): string => { const d = new Date(t); return `${d.getMonth() + 1} 月 ${d.getDate()} 日` }, t = (key: string, level: Trouble['level'], badge: string, msg: string): Trouble => ({ key, source: '钉钉登录', level, badge, msg, act: 'login', botId: '', id: '' })
+    return [...soon.map((x) => t(many ? `login.until.${x.key}` : 'login.until', 'warning', '快到期', `${many ? `「${x.label}」` : ''}${day(x.until)}到期，请重新扫码登录`)), ...(many ? all.filter((x) => x.state !== 'ok').map((x) => t(`login.out.${x.key}`, 'danger', '登录过期', `「${x.label}」的登录过期了，请重新扫码登录`)) : []), ...(login.stray() ? [{ ...t('login.stray', 'warning', '默认没换成', `默认账号没换回「${login.stray()}」，请在面板里设一次`), act: '' as const }] : []), ...events.troubles(), ...skill.troubles(), ...problems.map((p): Trouble => ({ key: p.id, source: p.title, level: p.tone === 'danger' ? 'danger' : 'warning', badge: '待处理', msg: `${p.detail}。${p.how}`.replace(/。。/g, '。'), act: 'retry', botId: '', id: '' })),
       ...linked.flatMap((f): Trouble[] => {
         const c = view(f), h = c.health, x = { source: f.bot?.name ?? f.b.bot!.name, botId: f.b.bot!.id, id: f.b.id }, t = c.live?.trouble
         return [...(h.tone === 'success' || h.word === CONNECTING ? [] : [{ ...x, key: `${f.b.id}:${h.word}`, level: h.tone, badge: h.word, msg: `${h.detail}。${h.how}`.replace(/。。/g, '。'), act: h.act }]), ...(t ? [{ ...x, key: `${f.b.id}:${t.at}`, level: 'warning' as const, badge: '没做成', msg: t.text, act: '' as const }] : [])]
@@ -101,8 +102,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const row = (id: string, name: string, bot: Bot | null | undefined, f: Fact | null): BotRow => ({ botId: id, botName: name, paused: bot?.paused ?? false, gone: bot === null, foundAt: known?.get(id) ?? 0, connection: f && view(f) })
     const rows = [...linked.map((f) => row(f.b.bot!.id, f.bot?.name ?? f.b.bot!.name, f.bot, f)), ...here.filter((x) => !used.has(x.id)).map((x) => row(x.id, x.name, x, null))]
     issues.sync(troubles(linked))
-    const ev = events.now(), list = events.rows()
-    show({ ...patch, problems, spare, rows, issues: issues.all(), events: list, mode: ev.mode, modeBot: ev.bot, modeLast: ev.last, halt: ev.halt, personal: events.place(), overall: overall(problems, rows.flatMap((r) => (r.connection ? [{ bot: r.botName, ...r.connection.health }] : [])), { in: !!login.now().who, mode: ev.mode, halt: ev.halt, bot: ev.bot?.name ?? '', failed: list.filter((e) => e.on && e.status === 'failed').length, dead: allFailed(list) }) }); events.botsChanged(); void statusBar()
+    const ev = events.now(), list = events.rows(), sick = events.health()
+    show({ ...patch, problems, spare, rows, issues: issues.all(), companies: events.list(), events: list, mode: ev.mode, modeBot: ev.bot, modeLast: ev.last, halt: ev.halt, personal: events.place(), overall: overall(problems, rows.flatMap((r) => (r.connection ? [{ bot: r.botName, ...r.connection.health }] : [])), { in: !!login.now().who, mode: ev.mode, halt: ev.halt, bot: ev.bot?.name ?? '', failed: list.filter((e) => e.on && e.status === 'failed').length, dead: sick.dead, stopped: login.all().length > 1 ? sick.stopped : 0, expired: login.all().length > 1 ? sick.expired : 0 }) }); events.botsChanged(); void statusBar()
   }
   /** 收发情况变了：重新拼一遍。攒一下再发，免得消息多时把界面刷爆。 */
   function refresh(): void { later ??= setTimeout(() => { later = undefined; if (alive && !state.checking) compose() }, 300) } // 正在检查：检查完会一起更新
@@ -190,7 +191,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** 该收消息却没在收的，隔一会儿再试一次，越隔越久。例如刚开机时密码库还没解开。 */
   const guard = setInterval(() => {
     if (!alive || state.checking) return
-    if (events.active()) login.here() // 在收本人的事件：登录没了、换人了，要知道
+    if (events.active()) login.here() // 在收本人的事件：哪家登录没了、又多登录了一家，要知道
     const idle = [...facts.values()].filter((f) => f.b.robot && f.hasSecret && f.bot !== null && isConfirmed(f.b) && f.verdict?.kind !== 'rejected' && !links.has(f.b.id)), stuck = idle.length || (facts.size && state.problems.some((p) => p.id === 'bots' || p.id === 'keyring'))
     if (Date.now() - lookedAt > MINUTE / 2) void lookAgain('')
     if (!stuck) { failed = 0; next = 0; return }
@@ -310,7 +311,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!isMode(input?.mode)) return no('没有这个模式'); if (input.mode === 'off') return events.choose('off', null)
       const { bot } = events.now(), b = bot?.id === input.botId ? bot : bots.ok ? bots.bots.find((x) => x.id === input.botId && !x.server) : undefined; return events.choose(input.mode, b ? { id: b.id, name: b.name } : null, input.agreed === true) // 切回时用的还是原来的 bot，列表没查到也要停得下来
     },
-    'login.out': () => act('退出钉钉登录', async () => { const d = await login.leave(); if (d.ok && !login.now().who) { show({ view: { at: 'login' } }); begin() } return d }, async () => {})
+    'login.prefer': (input) => act('换默认账号', () => login.prefer(String(input?.key ?? '')), async () => {}),
+    'company.watch': (input) => (typeof input?.key === 'string' && typeof input.on === 'boolean' ? act('开关一家公司的提醒', () => events.watch(input.key, input.on), async () => compose()) : Promise.resolve(no('没有这个开关'))),
+    'company.retry': async (input) => events.retry(String(input?.key ?? '')),
+    'login.out': (input) => act('退出钉钉登录', async () => { const d = await login.leave(typeof input?.key === 'string' ? input.key : ''); if (d.ok && !login.now().who) { show({ view: { at: 'login' } }); begin() } return d }, async () => {})
   }
   const onPanel: Run<PanelActions> = {
     'state.get': async () => state,

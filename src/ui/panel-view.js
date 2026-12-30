@@ -1,15 +1,15 @@
 // 面板长什么样：给它现在的情况，返回网页代码。不碰页面，也不联网。
-import { ago, clock, forColleague, html, ICONS, lasted, left, modeOf, MODES, stopped } from './common.js'
-/** @import { BotRow, Login, Scan, State } from '../protocol' */
-/** 只在这一次打开里有用的：异常展开没有、哪一行展开着、哪一行在问要不要断开、账号菜单（ask 是在问要不要退出）；modes 是切模式的轻面板开着，sure 是在问要不要开全自动，ack 是勾了没有，pick 是下拉框里选的 bot。 @typedef {{ modes: boolean; sure: boolean; ack: boolean; pick: string; drawer: boolean; open: string; asking: string; busy: string; menu: '' | 'open' | 'ask' }} Ui */
+import { ago, clock, forColleague, html, ICONS, lasted, leaveAsk, left, modeOf, MODES, quietTip, several, stopped } from './common.js'
+/** @import { BotRow, Company, Login, Scan, State } from '../protocol' */
+/** 只在这一次打开里有用的：异常展开没有、哪一行展开着、哪一行在问要不要断开、账号菜单（ask 是在问要不要退出）；modes 是切模式的轻面板开着，sure 是在问要不要开全自动，ack 是勾了没有，pick 是下拉框里选的 bot；of 是菜单开在哪一家上，redo 是正在重新登录的那一家的名字。 @typedef {{ modes: boolean; sure: boolean; ack: boolean; pick: string; drawer: boolean; open: string; asking: string; busy: string; menu: '' | 'open' | 'ask'; of: string; redo: string }} Ui */
 const NONE = '还没有'
 /** @param {State} s @param {Ui} ui */
 export function panel(s, ui, now = Date.now()) {
   const v = s.view, r = v.at === 'connect' ? s.rows.find((x) => x.botId === v.botId) : undefined, c = r && s.scan?.botId === r.botId ? s.scan : null
-  return v.at === 'login' ? login(s.login, now) : r && c ? connect(c, r, now) : list(s, ui, now)
+  return v.at === 'login' ? login(s.login, now, ui.redo) : r && c ? connect(c, r, now) : list(s, ui, now)
 }
-/** 登录的每一步。登录只是给 bot 用钉钉的，不登录也能连机器人，所以每一屏都回得去。 @param {Login} l @param {number} now */
-function login(l, now) {
+/** 登录的每一步。登录只是给 bot 用钉钉的，不登录也能连机器人，所以每一屏都回得去。 @param {Login} l @param {number} now @param {string} redo */
+function login(l, now, redo) {
   const c = l.step, at = c?.status ?? 'ENV', shared = '登录一次，本机 bot 共用'
   const page = (/** @type {string} */ key, /** @type {unknown} */ body) => html`${at !== 'SUCCESS' && html`<div class="sub-header" data-key="head"><button type="button" class="back-btn" data-act="login-close">${ICONS.back}<span>返回</span></button></div>`}<div class="center-stage view-enter" data-key="login-${key}"><div class="center-card">${body}</div></div>`
   const again = (/** @type {string} */ text, icon = true) => html`<div class="action-row"><button type="button" class="btn btn-primary" data-act="${c?.web ? 'login-web' : 'login'}">${icon && ICONS.refresh}<span>${text}</span></button></div>`
@@ -19,15 +19,16 @@ function login(l, now) {
       <div class="prep-card"><div class="progress-track"><div class="progress-fill at-${now}"></div></div><div class="prep-steps">${['检查本机环境', '准备登录工具', '生成登录二维码'].map((t, i) => html`<div class="prep-step ${i < now ? 'done' : i === now ? 'active' : ''}">${i < now ? html`<span class="ok-mark">${ICONS.check}</span>` : i === now ? html`<span class="spinner"></span>` : html`<span class="prep-dot">·</span>`}<span>${t}</span></div>`)}</div></div>`)
   }
   if (c && (at === 'WAITING' || at === 'EXPIRED')) return page(at + c.n, html`
-    <div class="brand-emblem small">${ICONS.brand}</div><h1 class="stage-title">扫码登录钉钉</h1>
+    <div class="brand-emblem small">${ICONS.brand}</div><h1 class="stage-title">${!l.all.length ? '扫码登录钉钉' : redo ? `重新登录「${redo}」` : '登录另一家公司'}</h1>
     ${at === 'EXPIRED' ? html`<p class="stage-sub">二维码已失效</p><div class="qr-wrap is-dimmed">${c.qr && picture(c.qr)}<div class="qr-overlay"><button type="button" class="btn btn-primary btn-sm" data-act="login">${ICONS.refresh}<span>换一个新的码</span></button></div></div>`
-      : html`<p class="stage-sub"><span>用手机钉钉扫一扫</span><button class="help-chip" type="button" data-tip="打开手机钉钉 → 右上角「+」→「扫一扫」">?</button></p>
+      : html`<p class="stage-sub ${l.all.length > 0 && 'wide'}"><span>${!l.all.length ? '用手机钉钉扫一扫' : redo ? '扫码重新登录这家公司，别家公司不受影响' : '用手机钉钉扫码并选你要加的公司，已登录的公司不会退出'}</span>${!l.all.length && html`<button class="help-chip" type="button" data-tip="打开手机钉钉 → 右上角「+」→「扫一扫」">?</button>`}</p>
         <button type="button" class="qr-wrap" data-act="login-open" data-tip="扫不出来？点一下用浏览器打开" aria-label="用浏览器打开">${c.qr && picture(c.qr)}</button>
         <div class="qr-meta"><span class="countdown-pill tabular">有效期 ${left(c.expiresAt, now)}</span><button type="button" class="btn btn-ghost btn-xs" data-act="login">${ICONS.refresh}<span>换一个码</span></button></div>
         ${c.message ? html`<p class="stage-sub warn" role="status">${c.message}</p>` : html`<span class="scope-tag">${shared}</span>`}`}`)
-  if (at === 'SUCCESS' && l.who) return page('done', html`
+  const done = c?.who ?? l.who
+  if (at === 'SUCCESS' && done) return page('done', html`
     <div class="brand-emblem ok">${ICONS.checkLg}</div><h1 class="stage-title">登录成功</h1>
-    <div class="meta-strip"><strong class="strong">${l.who.name}</strong>${l.who.org && html`<span class="meta-strip-sep"></span><span>${l.who.org}</span>`}</div><span class="scope-tag">本机所有 bot 均可使用</span>
+    <div class="meta-strip"><strong class="strong">${done.name}</strong>${done.org && html`<span class="meta-strip-sep"></span><span>${done.org}</span>`}</div><span class="scope-tag">本机所有 bot 均可使用</span>
     <div class="action-row"><button type="button" class="btn btn-primary" data-act="login-close">进入面板</button></div>`)
   if (at === 'OFFLINE') return page('offline', html`<div class="brand-emblem warn">${ICONS.wifiOff}</div><h1 class="stage-title">连不上网络</h1><p class="stage-sub">请检查这台电脑的网络连接</p>${again('重试')}`)
   const qrInstead = (kind = 'btn-ghost') => html`<button type="button" class="btn ${kind}" data-act="login">改用二维码</button>`, waiting = (/** @type {string} */ text) => html`<div class="meta-strip"><span class="spinner"></span><span>${text}</span></div>`, reopen = (/** @type {string} */ text) => html`<button type="button" class="btn btn-secondary" data-act="login-open">${ICONS.external}<span>${text}</span></button>`
@@ -46,6 +47,7 @@ function login(l, now) {
 }
 /** 顶上那一条：登录着的是谁。 @param {State} s @param {Ui} ui @param {unknown} issues */
 function account(s, ui, issues) {
+  if (several(s)) return companies(s, ui, issues)
   const w = s.login.who
   if (!w) return html`<header class="account-bar" data-key="account"><div class="avatar none">${ICONS.user}</div>
       <div class="account-info"><div class="account-line1"><span class="account-name">钉钉登录</span></div><span class="account-shared">${s.login.checked ? NONE : html`<span class="spinner"></span>`}</span></div>
@@ -54,9 +56,27 @@ function account(s, ui, issues) {
       <div class="account-info"><div class="account-line1"><span class="account-name">${w.name}</span><span class="account-org">${w.org}</span></div><span class="account-shared">本机共用</span></div>
       <div class="account-actions">${issues}<button type="button" class="icon-btn" data-act="menu" aria-label="账号管理" data-tip="账号管理">${ICONS.more}</button></div>
       ${ui.menu && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot dot-ok"></span><span>本机共用 · ${MODES.find((m) => m[0] === modeOf(s).mode)?.[1]}</span></div>
-        <button type="button" class="menu-item" data-act="login">${ICONS.switchUser}<span>换一个账号</span></button>
-        ${ui.menu === 'ask' ? html`<div class="menu-confirm" role="alert"><span>退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。</span><div class="row-actions"><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-v="open">取消</button><button type="button" class="btn btn-danger btn-xs" data-act="login-out">确认退出</button></div></div>`
+        <button type="button" class="menu-item" data-act="login">${ICONS.plus}<span>登录另一家公司</span></button>
+        ${ui.menu === 'ask' ? html`<div class="menu-confirm" role="alert"><span>${leaveAsk(s, '')}</span><div class="row-actions"><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-v="open">取消</button><button type="button" class="btn btn-danger btn-xs" data-act="login-out">确认退出</button></div></div>`
           : html`<button type="button" class="menu-item danger" data-act="menu" data-v="ask">${ICONS.logout}<span>退出登录</span></button>`}</div>`}</header>`
+}
+/** 登录着几家：一家一行，哪家默认、哪家停了，不用点开就看得到。 @param {State} s @param {Ui} ui @param {unknown} issues */
+const companies = (s, ui, issues) => html`<section class="org-stack" aria-label="已登录的钉钉公司" data-key="account">
+    <div class="org-stack-head"><span class="org-stack-title"><span>钉钉账号</span><span class="count-pill tabular">${s.companies.length}</span><button type="button" class="help-chip" data-tip="本机所有 bot 共用这些登录；AI 没指定公司时用「默认」那家">i</button></span>
+      <div class="org-stack-actions"><button type="button" class="org-add-btn" data-act="login" aria-label="加一家" data-tip="扫码登录另一家公司">${ICONS.plus}<span class="org-add-label">加一家</span></button>${issues}</div></div>
+    <div class="org-list">${s.companies.map((c) => company(s, c, ui))}</div></section>`
+/** 一家一行。停着的写明原因，按钮跟着原因走：登录没了才是重新登录，监听起不来是重试。 @param {State} s @param {Company} c @param {Ui} ui */
+function company(s, c, ui) {
+  const out = c.expired, down = c.state === 'stopped', open = ui.menu && ui.of === c.key, dot = out ? 'dot-danger' : down ? 'dot-warn' : 'dot-ok'
+  const tip = `${c.org}（${c.name}）：${out ? '登录已过期，别家公司不受影响' : down ? '这家公司的提醒已停，别家不受影响' : `已连接${c.current ? ' · 默认公司' : ''}${s.mode !== 'off' && !c.watch ? ' · 不收这家提醒' : c.state === 'on' && c.why ? ` · ${c.why}` : ''}`}`
+  return html`<div class="org-row ${out ? 'is-issue' : down ? 'is-warn' : ''}" data-key="${c.key}"><div class="org-row-top">
+      <div class="org-row-main"><span class="dot ${dot}" data-tip="${tip}"></span><span class="org-name" data-tip="${tip}">${c.org}</span>${c.current && html`<span class="default-tag" data-tip="AI 没说是哪家公司时，默认用这家">默认</span>`}${c.quiet && c.watch && !down && html`<button type="button" class="quiet-tag" data-act="join" data-tip="${quietTip(c)}">只提醒</button>`}</div>
+      <button type="button" class="icon-btn" data-act="menu" data-id="${c.key}" aria-label="${c.org}管理" data-tip="${c.org}管理">${ICONS.more}</button></div>
+    ${down && html`<div class="org-issue-bar"><div class="org-issue-text"><span class="org-inline-status ${out ? 'danger' : 'warn'}">${out ? '登录过期' : '提醒停了'}</span>${!out && c.why && html`<span class="org-why">${c.why}</span>`}</div>${out ? html`<button type="button" class="btn btn-primary btn-xs" data-act="relogin" data-org="${c.org}">重新登录</button>` : c.act === 'retry' ? html`<button type="button" class="btn btn-secondary btn-xs" data-act="company-retry" data-id="${c.key}">重试</button>` : ''}</div>`}
+    ${open && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot ${dot}"></span><span>${c.name} · ${c.org}</span></div>
+      ${!c.current && html`<button type="button" class="menu-item" data-act="prefer" data-id="${c.key}">${ICONS.star}<span>设为默认</span></button>`}
+      ${ui.menu === 'ask' ? html`<div class="menu-confirm" role="alert"><span>${leaveAsk(s, c.key)}</span><div class="row-actions"><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-id="${c.key}" data-v="open">取消</button><button type="button" class="btn btn-danger btn-xs" data-act="login-out" data-id="${c.key}">确认退出</button></div></div>`
+        : html`<button type="button" class="menu-item danger" data-act="menu" data-id="${c.key}" data-v="ask">${ICONS.logout}<span>只退出这家</span></button>`}</div>`}</div>`
 }
 /** @param {Scan} c @param {string} key @param {unknown} body */
 const stage = (c, key, body) => html`

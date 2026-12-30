@@ -32,7 +32,6 @@ export const ICONS = {
   link: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l2.1-2.1a4.5 4.5 0 0 0-6.4-6.4L10.8 6.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-2.1 2.1a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>'),
   building: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="4.5" y="4" width="15" height="16" rx="2" stroke="currentColor" stroke-width="1.75"/><path d="M9 8.5h1.5M13.5 8.5H15M9 12.5h1.5M13.5 12.5H15M10.5 20v-3.5h3V20" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   alertLg: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.75"/><path d="M12 8v4.5M12 16h.01" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
-  switchUser: raw('<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 6h9.5L10 3.5M13 10H3.5L6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   logout: raw('<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M6 2.8H4a1.5 1.5 0 0 0-1.5 1.5v7.4A1.5 1.5 0 0 0 4 13.2h2M10.2 11L13.2 8L10.2 5M13 8H6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   sliders: raw('<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5.5" cy="4.5" r="1.4" fill="var(--bg-surface)" stroke="currentColor" stroke-width="1.5"/><circle cx="10.5" cy="8" r="1.4" fill="var(--bg-surface)" stroke="currentColor" stroke-width="1.5"/><circle cx="6.5" cy="11.5" r="1.4" fill="var(--bg-surface)" stroke="currentColor" stroke-width="1.5"/></svg>'),
   close: raw('<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
@@ -41,6 +40,7 @@ export const ICONS = {
   webSliders: raw('<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5.5" cy="4.5" r="1.4" fill="var(--bg-panel)" stroke="currentColor" stroke-width="1.5"/><circle cx="10.5" cy="8" r="1.4" fill="var(--bg-panel)" stroke="currentColor" stroke-width="1.5"/><circle cx="6.5" cy="11.5" r="1.4" fill="var(--bg-panel)" stroke="currentColor" stroke-width="1.5"/></svg>'),
   webAlert: raw('<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M8 5v3.4M8 11h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   user: raw('<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5.5" r="2.6" stroke="currentColor" stroke-width="1.5"/><path d="M3.2 13.2a5 5 0 0 1 9.6 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
+  star: raw('<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.4l1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11.1 4.6 12.9l.7-3.8-2.8-2.7 3.8-.5L8 2.4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>'),
   plus: raw('<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   webClose: raw('<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   chevron: raw('<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4.5 6.2L8 9.7L11.5 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
@@ -95,6 +95,12 @@ export function modeOf(s, picked = '') {
   const mode = h && h.why !== 'choose' ? h.mode : s.mode, none = mode === 'auto' && !h && bad > 0 && !going
   return { at: !s.login.who ? 'login' : h?.why === 'choose' ? 'choose' : h || none ? 'stop' : s.mode, mode, name: h?.name || s.modeBot?.name || '', halt: h, auth: h?.why === 'auth' || h?.why === 'denied' || h?.why === 'self', none, failed, bad, bots, others, pick: best }
 }
+/** 登录着几家时才一家一行；只有一家时，和从前一样。 @param {State} s */
+export const several = (s) => s.companies.length > 1
+/** 退出一家之前问的那一句。 @param {State} s @param {string} key */
+export const leaveAsk = (s, key) => { const c = s.companies.find((x) => x.key === key); return c && several(s) ? `退出「${c.org}」？本机 bot 将用不了这家公司的钉钉，${s.companies.filter((x) => x.key !== key).map((x) => x.org).join('、')}不受影响。` : '退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。' }
+/** 整台电脑是全自动，这一家还只提醒时，停在「只提醒」上看到的。 @param {import('../protocol').Company} c */
+export const quietTip = (c) => (c.why || '全自动还没算上这一家，点一下确认')
 /** 停着的那一句。 @param {ReturnType<typeof modeOf>} m */
 export const stopped = (m) => (m.none ? `有 ${m.bad} 项事件没开成，全自动已暂停` : m.auth ? `${m.halt?.why === 'auth' ? '钉钉要你先授权' : m.halt?.why === 'self' ? '还没认准哪些消息是你自己发的' : '公司的钉钉不让这样做'}，全自动已暂停` : `「${m.name}」${m.halt?.why === 'gone' ? '已被删除' : '已暂停'}，${m.mode === 'auto' ? '全自动已暂停' : m.halt?.why === 'gone' ? '监听已暂停' : '提醒已暂停'}`)
 

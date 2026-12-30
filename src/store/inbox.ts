@@ -11,7 +11,9 @@ import { createPending, type Sort } from './pending'
 /** 所有账号的都在这下面。放在 dws 自己的文件夹旁边，它登录、退出、升级都不会动这里。 */
 export const inboxRoot = (): string => path.join(process.env.DWS_CONFIG_DIR || path.join(userHome(), '.dws'), 'orca-dingtalk')
 const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
-export const inboxDir = (corpId: string, userId: string): string => path.join(inboxRoot(), hash(`${corpId}:${userId}`))
+/** 一个账号的代号，也是它那个文件夹的名字。 */
+export const accountKey = (corpId: string, userId: string): string => hash(`${corpId}:${userId}`)
+export const inboxDir = (corpId: string, userId: string): string => path.join(inboxRoot(), accountKey(corpId, userId))
 const DB = 'inbox.db', VERSION = 1, DAY = 86400000
 /** 原样留着、出错时核对用的，只留这么多天。 */
 const RAW_DAYS = 30
@@ -58,6 +60,8 @@ function dig(v: unknown, names: string[]): string {
 export type Sender = { single: boolean | null; conv: string; senderId: string; sender: string; text: string; /** 是断开以后从聊天记录里补的。 */ filled: boolean }
 /** 交给 bot 的非聊天事件是哪一种。有人进会、会议结束不用说。 */
 const sortOf = (type: string): Sort | '' => (/^user_mail/.test(type) ? 'mail' : /^user_calendar/.test(type) ? 'calendar' : /^user_oa/.test(type) ? 'stamp' : /^user_todo/.test(type) ? 'todo' : /_(invited|started)$/.test(type) ? 'video' : '')
+/** 一条聊天。 */
+export type Msg = { id: string; at: number; conv: string; single: boolean | null; title: string; senderId: string; sender: string; text: string; me: boolean; quoted?: unknown; forwarded?: unknown; filled: boolean }
 export type Inbox = Awaited<ReturnType<typeof openInbox>>
 export const hasInbox = (dir: string): boolean => existsSync(path.join(dir, DB))
 export async function openInbox(dir: string, whose: { name: string; org: string }, log: Log) {
@@ -77,7 +81,8 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     const newer = at >= old.at; run(`UPDATE ${table} SET at=max(at,?)${got.map(([k]) => (newer ? `,${k}=?` : `,${k}=coalesce(${k},?)`)).join('')} WHERE id=?`, at, ...got.map(([, v]) => v), id)
   }
   const chore = (kind: Chore['kind'], id: string, arg = ''): void => { run('INSERT OR IGNORE INTO chores(kind,id,arg,next) VALUES(?,?,?,?)', kind, id, arg, Date.now()) }
-  type Msg = { id: string; at: number; conv: string; single: boolean | null; title: string; senderId: string; sender: string; text: string; me: boolean; quoted?: unknown; forwarded?: unknown; filled: boolean }
+  /** 别家来问过没有同一条。 */
+  let twin: ((m: Msg) => string) | null = null
   const pending = createPending(db, dir)
   /** 要不要交给 bot。空的就是只存；返回的是不交的原因。 */
   let judge: ((m: Sender) => string) | null = null
@@ -90,12 +95,15 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     if (fresh && FILE.test(m.text)) chore('file', m.id)
     if (judge && (fresh || m.me)) { const why = fresh ? judge(m) : ''; if (!why) pending.message(m.id, m.me ? 'at' : m.single ? 'dm' : 'group', m.conv, m.filled, fresh) } return fresh
   }
+  /** 主人自己说的不算重复，两边都要存：全自动靠它知道主人已经自己回了。 */
+  const repeated = (m: Msg): boolean => { if (!twin || db.prepare('SELECT 1 FROM messages WHERE id=?').get(m.id)) return false; const me = (db.prepare("SELECT v FROM meta WHERE k='me'").get() as { v: string } | undefined)?.v; if (m.senderId ? m.senderId === me : m.sender === whose.name) return false; const why = twin(m); if (why) log.say(why); return !!why }
   const raw = (type: string, id: string, at: number, r: Rec): boolean => run('INSERT OR IGNORE INTO raw(id,at,type,body) VALUES(?,?,?,?)', `${type}:${id}`, at, type, JSON.stringify(clean(r))) > 0
   function one(r: Rec): boolean {
     const type = str(r.type), at = num(r.event_time) || num(r.timestamp) || Date.now(), im = type.startsWith('user_im_message_receive'), id = im ? str(r.message_id) : str(r.biz_id) || str(r.event_id)
     const object = str(im ? r.message_id : /^user_mail/.test(type) ? r.message_id : /^user_calendar/.test(type) ? r.calendar_event_id : /^user_oa/.test(type) ? r.process_instance_id : /^user_todo/.test(type) ? r.task_id : r.room_id || r.biz_id); if (!object || r.projection_error) throw new Odd(`少了要紧的字段${r.projection_error ? `（${str(r.projection_error)}）` : ''}`)
+    const m: Msg | null = im ? { id: object, at, conv: str(r.conversation_id), single: type.includes('o2o') ? true : /group|_at$/.test(type) ? false : null, title: '', senderId: str(r.sender_open_dingtalk_id), sender: str(r.sender), text: str(r.content), me: type.endsWith('_at'), quoted: r.quoted_message, forwarded: r.forward_messages, filled: false } : null; if (m && repeated(m)) return false
     if (!raw(type, id, at, r)) return false
-    if (im) { message({ id: object, at, conv: str(r.conversation_id), single: type.includes('o2o') ? true : /group|_at$/.test(type) ? false : null, title: '', senderId: str(r.sender_open_dingtalk_id), sender: str(r.sender), text: str(r.content), me: type.endsWith('_at'), quoted: r.quoted_message, forwarded: r.forward_messages, filled: false }) }
+    if (m) message(m)
     else if (/^user_mail/.test(type)) { put('mails', object, at, { email: str(r.email) }); chore('mail', object, str(r.email)) }
     else if (/^user_calendar/.test(type)) { const c = str(r.change_type); put('schedules', object, at, { change: c }); if (c !== 'eventCancelled') { run("DELETE FROM chores WHERE kind='schedule' AND id=?", object); chore('schedule', object, str(r.calendar_id)) } }
     else if (/^user_oa/.test(type)) put('approvals', object, at, { title: str(r.title), status: str(r.status), result: str(r.result), process_code: str(r.process_code), created: num(r.create_time) || null, finished: num(r.finish_time) || null })
@@ -110,6 +118,15 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     dir, pending,
     /** 开始、停止把新来的排进「要交给 bot 的」。 */
     judge(f: ((m: Sender) => string) | null): void { judge = f },
+    /** 存之前先问一声别家。 */
+    twin(f: (m: Msg) => string): void { twin = f },
+    /** 这一条我这里有没有：编号一样，或者都是私聊、人和内容一样、相差不到 1 秒。 */
+    has(m: Msg): { gap: number } | null {
+      const same = db.prepare('SELECT at FROM messages WHERE id=?').get(m.id) as { at: number } | undefined; if (same) return { gap: 0 }; if (!m.single || !m.text || !m.sender) return null
+      const x = db.prepare('SELECT m.at FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.single=1 AND m.sender=? AND m.text=? AND abs(m.at-?)<1000 LIMIT 1').get(m.sender, m.text, m.at) as { at: number } | undefined; return x ? { gap: Math.max(1, Math.abs(x.at - m.at)) } : null
+    },
+    /** 别家收到同一条，说是 @ 了主人的。 */
+    met(id: string): void { if (run('UPDATE messages SET at_me=1 WHERE id=? AND at_me=0', id)) pending.message(id, 'at', '', false, false) },
     get: (k: string): string => (db.prepare('SELECT v FROM meta WHERE k=?').get(k) as { v: string } | undefined)?.v ?? '',
     set(k: string, v: string): void { if (v) run('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, v); else run('DELETE FROM meta WHERE k=?', k) },
     /** 主人自己在消息里的编号。核对过的才给，没认准就是空的。 */
@@ -123,7 +140,7 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
       const list = (out.result as Rec | undefined)?.conversationMessagesList; if (!Array.isArray(list)) throw new Error('回应里没有聊天记录'); let all = 0, fresh = 0
       for (const c of list as Rec[]) for (const m of (Array.isArray(c.messages) ? c.messages : []) as Rec[]) {
         const id = str(m.openMessageId) || str(m.messageId), one = m.singleChat ?? c.singleChat; if (!id || !want(typeof one === 'boolean' ? one : null)) continue; all++
-        if (message({ id, at: fromBeijing(str(m.createTime)) || Date.now(), conv: str(m.openConversationId) || str(c.openConversationId), single: typeof one === 'boolean' ? one : null, title: str(c.title), senderId: str(m.senderOpenDingTalkId), sender: str(m.sender), text: str(m.content) || str(m.text), me, filled: true })) fresh++
+        const x: Msg = { id, at: fromBeijing(str(m.createTime)) || Date.now(), conv: str(m.openConversationId) || str(c.openConversationId), single: typeof one === 'boolean' ? one : null, title: str(c.title), senderId: str(m.senderOpenDingTalkId), sender: str(m.sender), text: str(m.content) || str(m.text), me, filled: true }; if (!repeated(x) && message(x)) fresh++
       } return { all, fresh }
     }),
     next: (): Chore | undefined => db.prepare("SELECT kind,id,arg,tries FROM chores WHERE next<=? ORDER BY kind='group', next LIMIT 1").get(Date.now()) as Chore | undefined,
@@ -133,7 +150,8 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     title(id: string, x: unknown): boolean { const t = dig(x, ['title', 'conversationTitle', 'groupName']); if (t) run('UPDATE conversations SET title=coalesce(title,?) WHERE id=?', t, id); return !!t },
     /** 给 bot 查。 */
     find: (q: Ask): Found => find(db, dir, q),
-    detail(c: Chore, x: unknown): void { const [t, col, names] = c.kind === 'mail' ? ['mails', 'subject', ['subject']] as const : ['schedules', 'title', ['summary', 'title', 'subject']] as const; run(`UPDATE ${t} SET detail=?, ${col}=coalesce(nullif(?,''),${col}) WHERE id=?`, JSON.stringify(clean(x)), dig(x, [...names]), c.id) },
+    /** 返回里面有没有标题。 */
+    detail(c: Chore, x: unknown): boolean { const [t, col, names] = c.kind === 'mail' ? ['mails', 'subject', ['subject']] as const : ['schedules', 'title', ['summary', 'title', 'subject']] as const, title = dig(x, [...names]); run(`UPDATE ${t} SET detail=?, ${col}=coalesce(nullif(?,''),${col}) WHERE id=?`, JSON.stringify(clean(x)), title, c.id); return !!title },
     /** 收下一个下载好的附件，挪到这条消息自己的文件夹里。太大的不留，只记名字和大小。 */
     keep(messageId: string, from: string, max: number): 'kept' | 'big' {
       const name = path.basename(from), size = statSync(from).size, big = size > max, to = path.join(folder(messageId), name); if (!big) { mkdirSync(folder(messageId), { recursive: true, mode: 0o700 }); chmodSync(from, 0o600); renameSync(from, to) }

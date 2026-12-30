@@ -40,7 +40,7 @@ export function health(b: Binding, hasSecret: boolean, verdict: Verdict | null, 
 /** 状态栏上的一句话，和停在上面看到的。颜色只选语气：danger 已经停了要人处理，warning 要留意，其余 neutral。 */
 export type Overall = { text: string; tone: 'neutral' | 'warning' | 'danger'; tip: string }
 /** 个人事件现在怎样。in：登录着钉钉；dead：该收的一种都没收着。 */
-export type Personal = { in: boolean; mode: Mode; halt: Halt | null; bot: string; failed: number; dead: boolean }
+export type Personal = { /** 登录着几家时：提醒停了几家，登录过期几家。只有一家时都是 0，照原来的说。 */ stopped?: number; expired?: number; in: boolean; mode: Mode; halt: Halt | null; bot: string; failed: number; dead: boolean }
 /** 想开的里面有没开成的，而且一种都没在收。 */
 export const allFailed = (l: { status: string }[]): boolean => l.some((e) => e.status === 'failed') && !l.some((e) => e.status === 'on' || e.status === 'opening')
 const clip = (s: string): string => { const c = [...s]; return c.length > 5 ? c.slice(0, 5).join('') + '…' : s }
@@ -54,6 +54,8 @@ export function overall(problems: Problem[], all: (Health & { bot: string })[], 
   if (h && h.why !== 'choose') return h.mode === 'auto' ? s('danger', '全自动已暂停', `「${h.name}」${gone}，全自动已暂停，请换一个 bot 或回到默认`) : s('danger', '个人事件已暂停', `「${h.name}」${gone}，个人事件已暂停，请换一个 bot 或回到默认`)
   if (auto && p.dead) return s('danger', '全自动已暂停', `有 ${p.failed} 项事件没开成，请打开设置页查看并重试`)
   if (bad) return s('danger', `${bad} 处要处理`, '点一下打开面板')
+  if (p.expired) return s('danger', `${p.expired} 家登录过期`, `${p.expired} 家公司的登录过期了，别家不受影响，请打开面板重新登录`)
+  if (p.stopped) return s('warning', `${p.stopped} 家提醒停了`, `${p.stopped} 家公司的提醒停了，别家不受影响，请打开面板查看`)
   if (p.failed) return s('danger', `${name}·${p.failed}项失败`, `${name}运行中，但有 ${p.failed} 项事件没开成，请打开设置页查看并重试`)
   if (h) return s('warning', '待选 bot', '个人事件已升级，原开启项已暂停，请打开面板选择一个本机 bot')
   if (auto) return s('warning', `全自动（${clip(p.bot)}）`, `全自动运行中，由「${p.bot}」代你处理消息，回来后请及时切回`)

@@ -8,7 +8,7 @@ export const TOPICS = {
   approvals: { name: '审批', table: 'approvals', words: ['title'] }, todos: { name: '待办', table: 'todos', words: ['subject', 'description'] }, meetings: { name: '会议', table: 'meetings', words: ['title', 'inviter'] }
 } as const
 export type Topic = keyof typeof TOPICS
-export type Ask = { topic: Topic; person: string; group: string; words: string[]; from: number; to: number; since: string; page: string; limit: number }
+export type Ask = { topic: Topic; /** 只查这一家公司的；空的就是几家都查。 */ company?: string; person: string; group: string; words: string[]; from: number; to: number; since: string; page: string; limit: number }
 export type Found = { items: Rec[]; more: boolean; page: string; mark: string; tips: string[] }
 /** 问法不对。这句话直接给 bot 看。 */
 export class BadAsk extends Error {}

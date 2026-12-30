@@ -1,7 +1,7 @@
 // dws：钉钉官方的命令行程序，登录和 bot 用钉钉都靠它。电脑上已经有的就用那一份，不动它；没有才下载一份，放在官方的默认位置。
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
@@ -22,6 +22,19 @@ export function findDws(custom: string): string | null {
   const dirs = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), path.dirname(defaultPlace()), ...versions.map((v) => path.join(nvm, v, 'bin')), ...['.npm-global/bin', '.volta/bin', '.local/share/pnpm', 'Library/pnpm'].map((d) => path.join(userHome(), d)), ...(WIN ? [path.join(userHome(), 'AppData', 'Roaming', 'npm')] : ['/usr/local/bin', '/opt/homebrew/bin'])]
   return dirs.flatMap((d) => NAMES.map((n) => path.join(d, n))).find(usable) ?? null
 }
+/** npm 装的 dws 外面套着一层 node，只管把命令转给包里的原生程序。一直开着的监听直接开那个原生程序，每个省下一层外壳的内存。别的命令一下就完，不用绕。
+ *  认包里的样子才用，不照样子的、开不了的，都用原来的。每一份只说一次。 */
+const natives = new Map<string, string>()
+export function nativeDws(cli: string, log: Log): string {
+  const had = natives.get(cli); if (had) return had; let one = cli, why = ''
+  try {
+    const f = realpathSync(cli), base = path.basename(f).toLowerCase(), root = base === 'dws.js' ? path.dirname(path.dirname(f)) : base === 'dws.cmd' ? path.join(path.dirname(f), 'node_modules', 'dingtalk-workspace-cli') : ''
+    if (root) { const x = path.join(root, 'vendor', WIN ? 'dws.exe' : 'dws'), name = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { name?: string }).name; if (name !== 'dingtalk-workspace-cli') why = `包名对不上（${name}）`; else if (!usable(x)) why = `包里没有能运行的 ${x}`; else one = x }
+  } catch (e) { why = explain(e) }
+  log.say(one !== cli ? `监听直接用包里的原生程序，不经过 node 外壳：${one}` : why ? `找不到包里的原生程序，监听照旧用 ${cli}：${why}` : `监听用的是 ${cli}，外面没有套 node`); natives.set(cli, one); return one
+}
+/** 直接开不了：以后都用原来的。 */
+export function unfitNative(one: string, log: Log): void { for (const [cli, x] of natives) if (x === one && x !== cli) { natives.set(cli, cli); log.say(`原生程序 ${one} 直接开不了，以后改用 ${cli}`) } }
 export type Ran = { code: number | null; signal: string | null; out: string; err: string; bad?: Error; ms: number }
 /** 连钉钉必须直连；用中文，因为有几种情况只能从它说的话里分辨。npm 装的那份要用同一个文件夹里的 node。 */
 export function dwsEnv(cli: string): NodeJS.ProcessEnv {

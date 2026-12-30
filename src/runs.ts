@@ -45,6 +45,8 @@ export function beginRun(file: string, root: string, say: (s: string) => void): 
   try { files = snapshot(root) } catch (e) { say(`看不了插件自己的文件，这次分不出是不是文件改了：${explain(e)}`); files = old?.files ?? {} }
   const now: Run = { dir: path.resolve(root), at: Date.now(), orca: process.ppid, files, stopped: 0, crash: '' }
   const keep = (): void => { try { writePrivate(file, JSON.stringify(now)) } catch (e) { say(`这次启动没记下来，下次说不出为什么重启：${explain(e)}`) } }
+  /** 重新载入时，旧的一份可能比新的晚停一点点。记录已经是新的一份写的，就不去盖掉，不然下次说不对为什么启动。 */
+  const mine = (what: string): boolean => { if (!existsSync(file)) return true; try { const at = (JSON.parse(readFileSync(file, 'utf8')) as Run).at; if (at === now.at) return true; say(`${what}没有记到上次启动的记录里：那已经是另一次启动写的`); return false } catch (e) { say(`${what}没有记下来，记录读不出来：${explain(e)}`); return false } }
   const why = whyStarted(old && typeof old === 'object' && old.files ? old : null, now); keep()
-  return { why, stopped() { now.stopped = Date.now(); keep() }, crashed(e) { now.crash = explain(e).slice(0, 400); keep() } }
+  return { why, stopped() { now.stopped = Date.now(); if (mine('这次停下')) keep() }, crashed(e) { now.crash = explain(e).slice(0, 400); if (mine('这次出错')) keep() } }
 }

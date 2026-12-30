@@ -6,7 +6,7 @@ import { panel } from './panel-view.js'
 const frame = /** @type {HTMLElement} */ (document.getElementById('frame')), mount = /** @type {HTMLElement} */ (document.getElementById('mount')), ask = orca.plugin.request
 /** 切模式的轻面板收着时的样子。没确认的改动，收起来就作废。 */
 const SHUT = { modes: false, sure: false, ack: false, pick: '' }
-let state = /** @type {State | null} */ (null), ui = /** @type {Ui} */ ({ drawer: false, open: '', asking: '', busy: '', menu: '', ...SHUT })
+let state = /** @type {State | null} */ (null), ui = /** @type {Ui} */ ({ drawer: false, open: '', asking: '', busy: '', menu: '', of: '', redo: '', ...SHUT })
 const show = () => { if (state) draw(mount, panel(state, ui)) }
 const change = (/** @type {Partial<Ui>} */ x) => { ui = { ...ui, ...x }; show() }
 const failed = (/** @type {unknown} */ e) => { console.error(e); toast(`没做成：${e instanceof Error ? e.message : String(e)}`) }
@@ -17,7 +17,7 @@ async function open(job) {
   const r = await orca.shell.openExternal(d.url); if (!r.opened && r.reason !== 'cancelled') toast(d.message)
 }
 /** 开始登录。web 是在浏览器里登录，不是就出二维码。 @param {boolean} web */
-const begin = async (web) => { change({ menu: '', drawer: false, ...SHUT }); const r = await ask('login.start', { web }); if (!r.ok && state?.view.at !== 'login') toast(r.message) }
+const begin = async (web, redo = ui.redo) => { change({ menu: '', drawer: false, redo, ...SHUT }); const r = await ask('login.start', { web }); if (!r.ok && state?.view.at !== 'login') toast(r.message) }
 /** @type {Record<string, (d: DOMStringMap, el: HTMLElement) => unknown>} */
 const acts = {
   copy: (d, el) => copy(d.text ?? '', el),
@@ -32,19 +32,22 @@ const acts = {
   retry: async () => { const r = await ask('check.run'); if (!r.ok) toast(r.message) },
   web: (d) => open(ask('web.open', { ...(d.tab && { tab: d.tab }), ...(d.bot && { bot: d.bot }) })),
   'scan-open': () => open(ask('scan.open')),
-  menu: (d) => { change({ menu: d.v === 'ask' || d.v === 'open' ? d.v : ui.menu ? '' : 'open', ...SHUT }); settle() },
+  menu: (d) => { const of = d.id ?? ''; change({ menu: d.v === 'ask' || d.v === 'open' ? d.v : ui.menu && ui.of === of ? '' : 'open', of, drawer: false, ...SHUT }); settle() },
+  prefer: async (d) => { change({ menu: '' }); toast((await ask('login.prefer', { key: d.id ?? '' })).message) },
+  'company-retry': async (d) => { const r = await ask('company.retry', { key: d.id ?? '' }); if (r.message) toast(r.message) },
+  join: () => { change({ ...SHUT, modes: true, sure: true, menu: '', drawer: false }); mount.querySelector('[data-in=ack]')?.scrollIntoView({ block: 'nearest' }) },
   modes: (d) => { if (ui.modes && d.v !== 'open') return shut(); change({ ...SHUT, modes: true, menu: '', drawer: false }); onto() },
-  sure: () => { if (!state || modeOf(state).at === 'auto') return; change({ sure: true, ack: false }); mount.querySelector('[data-in=ack]')?.scrollIntoView({ block: 'nearest' }) }, unsure: () => { change({ sure: false, ack: false, pick: '' }); onto() },
+  sure: () => { if (!state || (modeOf(state).at === 'auto' && !state.companies.some((c) => c.quiet))) return; change({ sure: true, ack: false }); mount.querySelector('[data-in=ack]')?.scrollIntoView({ block: 'nearest' }) }, unsure: () => { change({ sure: false, ack: false, pick: '' }); onto() },
   mode: async (d) => {
     const m = d.v ?? 'off', r = await ask('event.mode', { mode: m, botId: d.bot || state?.modeBot?.id || '', agreed: m === 'auto' }); if (!r.ok) return toast(r.message)
     shut(); toast(r.message)
   },
-  login: () => begin(false), 'login-web': () => begin(true),
+  login: () => begin(false, state?.view.at === 'login' ? ui.redo : ''), 'login-web': () => begin(true), relogin: (d) => begin(false, d.org ?? ''),
   'login-close': () => ask('login.close'), 'login-open': () => open(ask('login.open')),
-  'login-out': async () => { const r = await ask('login.out'); change({ menu: '' }); toast(r.message) }
+  'login-out': async () => { const r = await ask('login.out', ui.of ? { key: ui.of } : {}); change({ menu: '' }); toast(r.message) }
 }
 /** 账号菜单开、收、换一屏以后，键盘接着停在该停的地方：打开停第一项，问要不要退出时停「取消」，收起回到「⋯」。 */
-const settle = () => /** @type {HTMLElement | null} */ (mount.querySelector(ui.menu === 'ask' ? '.menu-confirm [data-v=open]' : ui.menu ? '.menu-item' : '.icon-btn[data-act=menu]'))?.focus()
+const settle = () => /** @type {HTMLElement | null} */ (mount.querySelector(ui.menu === 'ask' ? '.menu-confirm [data-v=open]' : ui.menu ? '.menu-item' : `.icon-btn[data-act=menu]${ui.of ? `[data-id="${CSS.escape(ui.of)}"]` : ''}`))?.focus()
 /** 收起切模式的轻面板，键盘回到底栏的胶囊。 */
 const shut = () => { change(SHUT); /** @type {HTMLElement | null} */ (mount.querySelector('#modes'))?.focus() }
 /** 打开以后，键盘停在当前这一种上。 */
@@ -60,7 +63,7 @@ mount.addEventListener('click', async (e) => {
   if (ui.menu && e.target instanceof Element && !e.target.closest('.popover-menu,[data-act=menu]')) change({ menu: '' }) // 点别处就收起账号菜单
   const el = e.target instanceof Element ? e.target.closest('[data-act]') : null; if (ui.modes && e.target instanceof Element && !e.target.closest('.mode-pop,[data-act=modes]')) { if (el) change(SHUT); else shut() } // 点外面也收起
   if (!(el instanceof HTMLButtonElement) || el.disabled) return
-  const name = el.dataset.act ?? '', slow = ['cut', 'retry', 'login-out', 'mode'].includes(name); if (slow && running) return
+  const name = el.dataset.act ?? '', slow = ['cut', 'retry', 'login-out', 'mode', 'prefer', 'company-retry'].includes(name); if (slow && running) return
   if (slow) { running = true; el.disabled = true }
   try { await acts[name]?.(el.dataset, el) } catch (x) { failed(x) } finally { if (slow) { running = false; el.disabled = false } }
 })

@@ -8,7 +8,7 @@ const dark = matchMedia('(prefers-color-scheme: dark)'), paint = () => document.
 let state = /** @type {State | null} */ (null), fields = /** @type {FieldView[]} */ ([]), version = -1, over = false, wiping = false
 /** 还没确认的改动：换一页就作废。 */
 const NOTYET = { sure: false, ack: false, pick: '' }
-let ui = /** @type {Ui} */ ({ tab: 'connections', bot: '', want: '', agreed: false, manual: false, eye: false, leaving: false, filter: 'all', dirty: false, ...NOTYET })
+let ui = /** @type {Ui} */ ({ tab: 'connections', bot: '', want: '', agreed: false, manual: false, eye: false, leaving: false, filter: 'all', dirty: false, of: '', ...NOTYET })
 const show = () => { if (state && !over) { draw(app, page(state, fields, ui)); if (dialog.open) draw(dialog, wipeAsk(state, wiping)) } }
 const change = (/** @type {Partial<Ui>} */ x) => { ui = { ...ui, ...x }; show() }
 /** 后台没了，或者通行证作废了：Orca 关过、插件重启过。这一页没法再用，要重新打开。 */
@@ -56,11 +56,13 @@ const acts = {
   spare: async (d) => { const bot = input('#m-bot'); if (!bot) return; const b = bot.value, r = await act('connect.spare', { botId: b, id: d.id }); if (r.ok) change({ manual: false, bot: b }) },
   event: async (d) => { if (!d.v || !d.id) return; const on = d.v === 'on', r = await act('event.set', { id: d.id, on }); if (r.ok) { waiting.set(d.id, on); settled() } },
   mode: async (d) => { const m = d.v ?? 'off', r = await act('event.mode', { mode: m, botId: d.bot || state?.modeBot?.id || '', agreed: m === 'auto' }); if (r.ok) change(NOTYET) },
-  sure: () => { if (state && modeOf(state).at !== 'auto') change({ sure: true, ack: false }) }, unsure: () => change(NOTYET), 'to-login': () => toast('请在 Orca 右侧「钉钉」面板扫码登录'),
+  sure: () => { if (state && (modeOf(state).at !== 'auto' || state.companies.some((c) => c.quiet))) change({ sure: true, ack: false }) }, unsure: () => change(NOTYET), 'to-login': () => toast('请在 Orca 右侧「钉钉」面板扫码登录'),
   prefs: async () => { const r = await act('options.save', { values: Object.fromEntries(prefs().map((i) => [i.dataset.pref, i.value])) }); if (r.ok) { change({ dirty: false }); refill() } },
   defaults: async () => { const r = await act('options.save', { values: Object.fromEntries(fields.map((f) => [f.key, ''])) }); if (r.ok) { change({ dirty: false }); refill() } },
   filter: (d) => change({ filter: d.v ?? 'all' }), clear: () => act('issues.clear'), retry: () => act('check.run'), 'to-panel': () => toast('请在 Orca 右侧边栏点「重连」扫码'),
-  switch: () => toast('请在 Orca 侧边栏扫码切换账号'), leave: () => change({ leaving: !ui.leaving }), 'login-out': async () => { await act('login.out'); change({ leaving: false }) },
+  add: () => toast('请在 Orca 右侧「钉钉」面板扫码加一家公司'), relogin: () => toast('请在 Orca 右侧「钉钉」面板重新登录这家公司'),
+  leave: (d) => change(d.id ? { leaving: true, of: d.id } : { leaving: !ui.leaving }), 'login-out': async (d) => { await act('login.out', d.id ? { key: d.id } : {}); change({ leaving: false }) },
+  prefer: (d) => act('login.prefer', { key: d.id }), see: (d) => change({ of: d.id ?? '' }), watch: (d) => act('company.watch', { key: d.id, on: d.v === 'on' }), 'company-retry': (d) => act('company.retry', { key: d.id }),
   wipe: () => { if (!state) return; wiping = false; draw(dialog, ''); draw(dialog, wipeAsk(state, false)); dialog.showModal() },
   'wipe-no': () => dialog.close(), 'wipe-yes': async () => { const r = await act('wipe.all', { agreed: wiping, personal: input('#wipe-personal')?.checked ?? false }); dialog.close(); if (r.ok) change({ bot: '', want: '', manual: false }) }
 }

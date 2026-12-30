@@ -1,19 +1,20 @@
 // 副驾驶：换模式、按会话合起来交给 bot、都进一个聊天、不漏不重、绝不往钉钉发。
 import { assert } from 'orca/testing'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { newsBody, newsSubject } from '../src/orca/news'
 import { due } from '../src/pilot'
 import { inboxRoot, openInbox } from '../src/store/inbox'
 import type { Wait } from '../src/store/pending'
 import { quiet, until } from './box'
-import { dirOf, FAST, IM, news, pc, say, silent, sql, test } from './events-box'
+import { dirOf, FAST, IM, news, next, pc, say, silent, sql, test } from './events-box'
 import { answer } from './help'
 
-test('什么时候交：同一个会话停一停就交，一直说也最多一分钟；别的从第一件起攒够时间；补来的合成一批', () => {
+test('什么时候交：同一个会话停一停就交，一直说也最多一分钟；审批、会议也停一停就交，各合成一批；别的从第一件起攒够时间；补来的合成一批', () => {
   const w = (kind: Wait['kind'], conv: string, came: number, late = false): Wait => ({ id: `${kind}${conv}${came}`, kind, object: '', conv, came, late, note: '' }), at = (all: Wait[], now: number) => { const r = due(all, now, 15000, 300000); return [r.go.length, r.next] }
   assert.deepEqual(at([w('dm', 'a', 0), w('dm', 'a', 10000)], 16000), [0, 25000]); assert.deepEqual(at([w('dm', 'a', 0), w('dm', 'a', 10000)], 25000), [2, Infinity]); assert.deepEqual(at(Array.from({ length: 7 }, (_, i) => w('dm', 'a', i * 10000)), 60000), [7, Infinity])
-  assert.deepEqual(at([w('dm', 'a', 0), w('at', 'b', 9000), w('group', 'c', 0)], 15000), [1, 24000]); assert.deepEqual(at([w('group', 'c', 0), w('mail', '', 290000)], 300000), [2, Infinity]); assert.deepEqual(at([w('dm', 'a', 0, true), w('dm', 'b', 14000, true)], 15000), [0, 29000]); assert.deepEqual(at([w('alert', '', 5)], 5), [1, Infinity]); return Promise.resolve()
+  assert.deepEqual(at([w('dm', 'a', 0), w('at', 'b', 9000), w('group', 'c', 0)], 15000), [1, 24000]); assert.deepEqual(at([w('group', 'c', 0), w('mail', '', 290000)], 300000), [2, Infinity]); assert.deepEqual(at([w('dm', 'a', 0, true), w('dm', 'b', 14000, true)], 15000), [0, 29000]); assert.deepEqual(at([w('alert', '', 5)], 5), [1, Infinity])
+  for (const k of ['stamp', 'video'] as const) assert.deepEqual([at([w(k, '', 0), w(k, '', 9000), w('calendar', '', 0), w('todo', '', 0)], 23000), at([w(k, '', 0), w(k, '', 9000), w('calendar', '', 0), w('todo', '', 0)], 24000), at(Array.from({ length: 7 }, (_, i) => w(k, '', i * 10000)), 60000)], [[0, 24000], [2, 300000], [7, Infinity]]); return Promise.resolve()
 })
 test('信怎么写：标题看得到原话；正文写明是别人说的；有几处就分开写；别人写的换行装不成插件的话', () => {
   const l = (text: string, who = '张三', files: string[] = []) => ({ at: Date.parse('2026-01-31T14:02:00+08:00'), who, text, files }), dm = { kind: 'dm' as const, title: '', late: false, lines: [l('盘点表什么时候给我'), l('今天能给吗')] }
@@ -31,9 +32,17 @@ test('私聊合成一封，进同一个聊天；bot 看完再交下一封；它�
   const b = await pc({}, FAST); await b.open('dm', 'group', 'at'); b.dws.feed(say('o2o_all', '盘点表悄悄话')); b.dws.feed(say('o2o_all', '今天能给吗')); const one = await news(b, 1); assert.match(one.subject, /^来信人甲（私聊）连发 2 条：① 盘点表悄悄话 ② 今天能给吗$/); assert.deepEqual([one.asked, one.to], ['new', 'bot:b1'])
   b.dws.feed(say('o2o_all', '另一个人说的', { conversation_id: 'c2', sender: '来信人乙' })); await quiet(2500); assert.equal(b.news().length, 1); answer(b.dir, one, '好了，请回张三'); const two = await news(b, 2); assert.equal(two.asked, one.chat); assert.match(two.subject, /来信人乙/); silent(b); answer(b.dir, two, '好了'); await until('都交完了', () => !b.sql('SELECT * FROM pending').length); for (const w of ['悄悄话', '来信人甲', '请回张三']) assert.ok(!b.logs().includes(w), w); assert.match(b.logs(), /副驾驶：交给 bot 了：2 件，1 处/)
 })
-test('没 @ 的群消息和审批攒着一起来；@ 我的马上来，不会来两次；只说「好的」的不交', async () => {
-  const b = await pc({}, FAST); await b.open('dm', 'group', 'at', 'stamp'); const m = say('group_all', '看一下这个'); b.dws.feed(say('group_all', '群里闲聊', { conversation_id: 'c9' })); b.dws.feed({ type: 'user_oa_approval_task_created', event_id: 'o1', process_instance_id: 'p1', title: '报销单', event_time: Date.now() }); b.dws.feed(m); b.dws.feed({ ...m, type: IM + 'at', event_id: 'again' }); b.dws.feed(say('o2o_all', '好的', { conversation_id: 'c3' }))
-  const one = await news(b, 1); assert.match(one.subject, /@ 了你：看一下这个$/); assert.ok(!/闲聊|报销/.test(one.body)); answer(b.dir, one, '好了'); await until('还攒着两件', () => b.sql('SELECT kind FROM pending ORDER BY kind').map((x) => x.kind).join() === 'group,stamp'); sql('UPDATE pending SET came=came-300000'); await b.stop(); await b.start(); const two = await news(b, 2); assert.match(two.body, /群里闲聊/); assert.match(two.body, /审批「报销单」/); assert.ok(!two.body.includes('看一下这个')); assert.match(b.logs(), /1 条只是客套话，不交/); silent(b)
+test('没 @ 的群消息和待办攒着一起来；@ 我的马上来，不会来两次；只说「好的」的不交', async () => {
+  const b = await pc({}, FAST); await b.open('dm', 'group', 'at', 'todo'); const m = say('group_all', '看一下这个'); b.dws.feed(say('group_all', '群里闲聊', { conversation_id: 'c9' })); b.dws.feed({ type: 'user_todo_task_create', event_id: 'o1', biz_id: 'o1', task_id: 'd1', subject: '写报告', event_time: Date.now() }); b.dws.feed(m); b.dws.feed({ ...m, type: IM + 'at', event_id: 'again' }); b.dws.feed(say('o2o_all', '好的', { conversation_id: 'c3' }))
+  const one = await news(b, 1); assert.match(one.subject, /@ 了你：看一下这个$/); assert.ok(!/闲聊|写报告/.test(one.body)); answer(b.dir, one, '好了'); await until('还攒着两件', () => b.sql('SELECT kind FROM pending ORDER BY kind').map((x) => x.kind).join() === 'group,todo'); sql('UPDATE pending SET came=came-300000'); await b.stop(); await b.start(); const two = await news(b, 2); assert.match(two.body, /群里闲聊/); assert.match(two.body, /待办「写报告」/); assert.ok(!two.body.includes('看一下这个')); assert.match(b.logs(), /1 条只是客套话，不交/); silent(b)
+})
+test('审批、会议邀请停几秒就交，同一张单子连着来两条只交一封；日历、待办还攒着；日志写等了多久；全自动里也只提醒，不能回', async () => {
+  for (const how of ['pilot', 'auto'] as const) {
+    rmSync(inboxRoot(), { recursive: true, force: true }); const b = await pc({}, { urgentSeconds: 2 }, how); await b.open('calendar', 'stamp', 'todo', 'video'); const e = (type: string, x: object) => b.dws.feed({ type: `user_${type}`, event_id: `x${next()}`, biz_id: `b${next()}`, timestamp: Date.now(), event_time: Date.now(), ...x })
+    e('todo_task_create', { task_id: 'd1', subject: '写报告' }); e('calendar_event_changed', { calendar_event_id: 'c1', calendar_id: 'primary', change_type: 'eventCreated' }); e('oa_approval_instance_started', { process_instance_id: 'p1', title: '报销单', status: 'RUNNING' }); await quiet(500); e('oa_approval_task_created', { process_instance_id: 'p1', title: '报销单', status: 'RUNNING' })
+    const one = await news(b, 1); assert.match(one.body, /审批「报销单」/); assert.equal(one.body.split('审批「报销单」').length, 2); assert.ok(!/写报告|日程/.test(one.body)); assert.ok(!/DINGTALK-REPLY/.test(one.body)); answer(b.dir, one, '好了'); await quiet(2500); assert.equal(b.news().length, 1); assert.match(b.logs(), /交给 bot 了：1 件，1 处，[^\n]*最早的等了 [23] 秒/)
+    e('meeting_invited', { room_id: 'r1', title: '周会', inviter_nick_name: '甲', invite_time: Date.now() }); const two = await news(b, 2); assert.match(two.body, /会议「周会」，甲 邀请的/); assert.ok(!/报销单|写报告|日程「/.test(two.body)); answer(b.dir, two, '好了'); await until('还攒着两件', () => b.sql('SELECT kind FROM pending ORDER BY kind').map((x) => x.kind).join() === 'calendar,todo'); silent(b); await b.close()
+  }
 })
 test('从 0.2.0 升级：停下，记着开了哪几种，存下的都在，说一句要选 bot；选了照原来的开', async () => {
   const x = await openInbox(dirOf(), { name: '小测', org: '假公司' }, { say: () => {}, hideId: () => {} } as never); x.save(say('o2o_all', '以前存下的') as never); for (const [k, v] of [['on', 'msg,todo'], ['last.msg', String(Date.now() - 86400000)], ['ok.msg', '1'], ['ok.todo', '1'], ['done.msg', String(Date.now() - 86400000)]]) x.set(k!, v!); x.close()

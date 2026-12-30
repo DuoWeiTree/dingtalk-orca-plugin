@@ -32,6 +32,6 @@ test('三处调用都包了：叫 Orca、跑 dws、收事件', async () => {
   try {
     await ask(['chat', ...BAD], '测试', { custom: cli, log, timeoutMs: 10000 }, (x) => x); assert.deepEqual(line(), flat([cli, 'chat', ...BAD, '--environment', 'local', '--json']))
     await runDws(cli, ['chat', ...BAD], 10000).done; assert.deepEqual(line(), flat([cli, 'chat', ...BAD]))
-    await new Promise<void>((ok) => { listen({ cli, args: BAD, log, name: '测试', got: () => {}, link: () => {}, ended: () => ok() }) }); assert.deepEqual(line(), flat([cli, 'event', 'consume', ...BAD, '--flatten', '-f', 'ndjson']))
+    await new Promise<void>((ok) => { listen({ one: cli, cli, args: BAD, log, name: '测试', got: () => {}, link: () => {}, ended: () => ok() }) }); assert.deepEqual(line(), flat([cli, 'event', 'consume', ...BAD, '--flatten', '-f', 'ndjson']))
   } finally { Object.defineProperty(process, 'platform', was); if (comspec === undefined) delete process.env.comspec; else process.env.comspec = comspec }
 })
