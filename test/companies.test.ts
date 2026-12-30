@@ -2,6 +2,7 @@
 import { assert } from 'orca/testing'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Company } from '../src/protocol'
 import { inboxRoot, openInbox } from '../src/store/inbox'
 import { quiet, until } from './box'
@@ -9,6 +10,7 @@ import { idOf, ME, TWO, type Plan } from './dws'
 import { bots, dirOf, FAST, IM, old, pc, rival, say, test } from './events-box'
 import { answer } from './help'
 const TODO = 'user_todo_task_create', TAG = /\[\[DINGTALK-REPLY-\w+\]\]/, LOG = { say: () => {}, hideId: () => {}, hideSecret: () => {} } as never
+const sqlOf = (w: typeof ME, q: string): void => { const db = new DatabaseSync(path.join(dirOf(w), 'inbox.db')); db.exec(q); db.close() }
 type Pc = Awaited<ReturnType<typeof pc>>
 const co = async (b: Pc, org: string): Promise<Company> => (await b.state()).companies.find((x) => x.org === org)!, is = (b: Pc, org: string, state: string) => until(`${org} ${state}`, async () => { const x = await co(b, org); return x?.state === state && x }), cfg = (b: Pc) => JSON.parse(readFileSync(path.join(b.root, 'personal.json'), 'utf8')), all = (b: Pc) => b.state().then((s) => s.issues.filter((i) => !i.endAt).map((i) => i.msg))
 /** 两家都登录着、都在收，默认是第一家。 */
@@ -89,10 +91,19 @@ test('旧的一份插件还没退干净：多等一会儿再看，退了就照�
   const { rmSync } = await import('node:fs'), { PROC } = await import('./help'), b = await pc(); rival(`dws event consume ${IM}group_all --profile ${idOf(ME)}`); setTimeout(() => rmSync(path.join(PROC, '4321'), { recursive: true }), 1000); await b.open('dm'); assert.match(b.logs(), /刚才看到的别的监听程序，\d+ms 后退干净了，照常开/)
 })
 test('旧的一份停得晚：上次启动的记录已经是新的一份写的，就不去盖掉', async () => {
-  const { beginRun } = await import('../src/runs'), { tmp } = await import('./help'), d = tmp(), f = path.join(d, 'last-run.json'), said: string[] = [], one = beginRun(f, d, (s) => said.push(s)); await quiet(5); const next = beginRun(f, d, (s) => said.push(s)), now = readFileSync(f, 'utf8'); one.stopped(); assert.equal(readFileSync(f, 'utf8'), now); assert.match(said.at(-1)!, /这次停下没有记到上次启动的记录里：那已经是另一次启动写的/); next.stopped(); assert.ok(JSON.parse(readFileSync(f, 'utf8')).stopped > 0)
+  const { beginRun } = await import('../src/runs'), { tmp } = await import('./help'), d = tmp(), f = path.join(d, 'last-run.json'), said: string[] = [], one = beginRun(f, d, (s) => said.push(s)); await quiet(5); const next = beginRun(f, d, (s) => said.push(s)), now = readFileSync(f, 'utf8'); one.asked(); one.stopped(); assert.equal(readFileSync(f, 'utf8'), now); assert.match(said.at(-1)!, /这次停下没有记到上次启动的记录里：那已经是另一次启动写的/); next.stopped(); assert.ok(JSON.parse(readFileSync(f, 'utf8')).stopped > 0)
 })
 test('断开期间补来的也去重', async () => {
   const b = await two(), h = old('h1', '补来的同一条', { sender: '来信人丙' }); b.dws.set({ history: [{ ...h, singleChat: true }] }); b.dws.feed({ say: 'reconnecting' }); b.dws.feed({ say: 'connected' }); await until('补来了', () => b.sql('SELECT 1 FROM messages').length + b.sql('SELECT 1 FROM messages', TWO).length >= 1); await quiet(1200); assert.equal(b.sql('SELECT 1 FROM messages').length + b.sql('SELECT 1 FROM messages', TWO).length, 1); assert.equal(b.news().filter((x) => x.body.includes('补来的同一条')).length, 1);
+})
+test('旧的一份收到停下的话、还没停完，新的就开始了：不说成「没有正常停下」', async () => {
+  const { beginRun } = await import('../src/runs'), { tmp } = await import('./help'), d = tmp(), f = path.join(tmp(), 'last-run.json'), one = beginRun(f, d, () => {}); one.asked(); await quiet(5); const two = beginRun(f, d, () => {}); assert.match(two.why, /上次是正常停下的，0 秒前开始停/); assert.ok(!two.why.includes('没有正常停下')); one.stopped(); assert.match(beginRun(f, d, () => {}).why, /强行结束/)
+})
+test('退出一家、再登录另一家：前一家提醒过的聊天，补来时只存下，不再说一遍；前一家还没来得及提醒的照样提醒', async () => {
+  const b = await two(), one = async (name: string) => (await co(b, name)).key, back = (id: string, text: string) => ({ ...old(id, text, { sender: '来信人丙', senderOpenDingTalkId: 'open-3' }), singleChat: true }); await b.ask('login.out', { key: await one('第二公司') }); await until('停了', () => !b.dws.live(TWO).length)
+  b.dws.feed(say('o2o_all', '甲家说过的', { message_id: 'k1' }), ME); await until('提醒了', () => b.news().some((x) => x.body.includes('甲家说过的'))); for (const x of b.news()) answer(b.dir, x, '好'); await until('交到了', () => !b.sql('SELECT 1 FROM pending').length); await b.ask('login.out', { key: await one('假公司') }); await until('都停了', () => !b.dws.live().length)
+  sqlOf(ME, "INSERT INTO messages(id,at,text) VALUES('k2',1,'没来得及说的'); INSERT INTO pending VALUES('chat:k2','dm','k2','c9',1,0,'',0)"); b.dws.set({ history: [back('k1', '甲家说过的'), back('k2', '没来得及说的'), back('k3', '新来的')], next: 'ok', login: TWO }); await b.ask('login.start'); await until('补来了', () => b.sql('SELECT 1 FROM messages', TWO).length === 3); await until('提醒新的', () => b.news().some((x) => x.body.includes('新来的') && x.body.includes('没来得及说的')))
+  await quiet(1200); assert.equal(b.news().filter((x) => x.body.includes('甲家说过的')).length, 1); assert.match(b.logs(), /里面有 1 条，「假公司」退出以前已经提醒过，只存下，不再提醒/)
 })
 // ---------- 监听直接开原生程序 ----------
 test('npm 装的 dws：监听直接开包里的原生程序；包不对、里面没有的照旧用原来的，都说一句；开不了的以后也用原来的', async () => {

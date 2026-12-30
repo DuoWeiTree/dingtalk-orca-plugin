@@ -10,6 +10,7 @@ import type { Entry } from './login'
 import type { Company, Done, EventRow } from './protocol'
 import { createOnce } from './once'
 import type { Local } from './query'
+import { createAsleep } from './store/asleep'
 import type { Topic } from './store/find'
 import { writePrivate } from './store/files'
 import { hasInbox, inboxDir, inboxRoot, switchOff, type Msg } from './store/inbox'
@@ -20,8 +21,8 @@ type Set0 = { version: 1; mode: Mode; bot: Bot | null; auto: string[]; off: stri
 const EMPTY: Set0 = { version: 1, mode: 'off', bot: null, auto: [], off: [], shut: [] }
 type One = { e: Entry; here: boolean; ev: Events }
 type Pass = Parameters<typeof createEvents>[0]
-export function createCompanies(o: Omit<Pass, 'usable' | 'shut' | 'gone' | 'org' | 'twin' | 'already' | 'profile'> & { /** 整台电脑的模式存在哪。 */ file: () => string }) {
-  const { log } = o, live = new Map<string, One>(), once = createOnce(); let set: Set0 | null = null, dead = false, /** 登录名单说的那几家。 */ told: Entry[] = [], said = ''
+export function createCompanies(o: Omit<Pass, 'usable' | 'shut' | 'gone' | 'org' | 'twin' | 'already' | 'told' | 'profile'> & { /** 整台电脑的模式存在哪。 */ file: () => string }) {
+  const { log } = o, live = new Map<string, One>(), once = createOnce(), asleep = createAsleep(o.log); let set: Set0 | null = null, dead = false, /** 登录名单说的那几家。 */ told: Entry[] = [], said = ''
   const cfg = (): Set0 => set ?? EMPTY, here = (): One[] => [...live.values()].filter((x) => x.here), good = (): One[] => here().filter((x) => x.e.state === 'ok'), on = (): One[] => good().filter((x) => !cfg().off.includes(x.e.key))
   const several = (): boolean => here().length > 1, label = (x: One): string => `「${x.e.label}」`
   /** 默认的那一家在前面：只能写一家的地方用它的。 */
@@ -53,7 +54,7 @@ export function createCompanies(o: Omit<Pass, 'usable' | 'shut' | 'gone' | 'org'
   // ---------- 哪家该收 ----------
   function add(e: Entry): One {
     const key = e.key, me = (): One => live.get(key)!, tag = (): string => (several() ? `〔${me().e.label}〕` : ''), mylog = { ...log, say: (s: string) => log.say(tag() + s) }
-    const { file: _file, ...rest } = o, x: One = { e, here: true, ev: createEvents({ ...rest, log: mylog, usable: () => me().here && me().e.state === 'ok', shut: () => cfg().shut, gone: () => { void gone() }, org: () => (several() ? me().e.label : ''), twin: (m) => twin(key, m), already: (what, at) => { const k = once.first(key, what, at); return k && label(live.get(k)!) }, profile: () => { const { org, name } = me().e; return several() && /^[^"'`$\\:!\s]+$/.test(org) && /^[^"'`$\\:!]+$/.test(name) ? `${org}:${name}` : '' } }) }
+    const { file: _file, ...rest } = o, x: One = { e, here: true, ev: createEvents({ ...rest, log: mylog, usable: () => me().here && me().e.state === 'ok', shut: () => cfg().shut, gone: () => { void gone() }, org: () => (several() ? me().e.label : ''), twin: (m) => twin(key, m), told: (m) => asleep.told(m, me().e.name, [...live.values()].map((y) => y.ev.dir()).filter(Boolean)), already: (what, at) => { const k = once.first(key, what, at); return k && label(live.get(k)!) }, profile: () => { const { org, name } = me().e; return several() && /^[^"'`$\\:!\s]+$/.test(org) && /^[^"'`$\\:!]+$/.test(name) ? `${org}:${name}` : '' } }) }
     live.set(key, x); return x
   }
   /** 同一条私聊可能从两家的登录各来一次：别家存过的，不再存，也不再提醒。编号不同、只是人和内容一样的，也先这么算，每次都记一句，等弄清钉钉怎么分再说。 */
@@ -146,8 +147,8 @@ export function createCompanies(o: Omit<Pass, 'usable' | 'shut' | 'gone' | 'org'
     botsChanged(): void { for (const x of live.values()) x.ev.botsChanged() }, robotSays(t: string): void { for (const x of live.values()) x.ev.robotSays(t) },
     /** 全部删除时用：开关都关掉；erase 才把收到的也删掉。 */
     async wipe(erase: boolean): Promise<void> {
-      let bad: unknown; await turn('清空个人事件', async () => { await Promise.all([...live.values()].map((x) => x.ev.clear())); set = { ...EMPTY }; try { rmSync(o.file(), { force: true }); if (erase) rmSync(inboxRoot(), { recursive: true, force: true }); else await switchOff(log) } catch (e) { bad = e } }); o.changed(); o.moved(); if (bad) throw bad
+      let bad: unknown; await turn('清空个人事件', async () => { await Promise.all([...live.values()].map((x) => x.ev.clear())); asleep.close(); set = { ...EMPTY }; try { rmSync(o.file(), { force: true }); if (erase) rmSync(inboxRoot(), { recursive: true, force: true }); else await switchOff(log) } catch (e) { bad = e } }); o.changed(); o.moved(); if (bad) throw bad
     },
-    async stop(): Promise<void> { dead = true; await Promise.all([...live.values()].map((x) => x.ev.stop())) }
+    async stop(): Promise<void> { dead = true; asleep.close(); await Promise.all([...live.values()].map((x) => x.ev.stop())) }
   }
 }

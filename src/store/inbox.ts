@@ -63,10 +63,18 @@ const sortOf = (type: string): Sort | '' => (/^user_mail/.test(type) ? 'mail' : 
 const NAMES: Partial<Record<Sort, string>> = { mail: '邮件', calendar: '日历', stamp: '审批', todo: '待办', video: '会议' }
 /** 一条聊天。 */
 export type Msg = { id: string; at: number; conv: string; single: boolean | null; title: string; senderId: string; sender: string; text: string; me: boolean; quoted?: unknown; forwarded?: unknown; filled: boolean }
+/** 这个库里有没有同一条：编号一样，或者都是私聊、人和内容一样、相差不到 1 秒。gap 是差多少毫秒，编号一样就是 0。 */
+export function same(db: DatabaseSync, m: Msg): { id: string; gap: number } | null {
+  if (db.prepare('SELECT 1 FROM messages WHERE id=?').get(m.id)) return { id: m.id, gap: 0 }; if (!m.single || !m.text || !m.sender) return null
+  const x = db.prepare('SELECT m.id, m.at FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.single=1 AND m.sender=? AND m.text=? AND abs(m.at-?)<1000 LIMIT 1').get(m.sender, m.text, m.at) as { id: string; at: number } | undefined; return x ? { id: x.id, gap: Math.max(1, Math.abs(x.at - m.at)) } : null
+}
+let Sqlite: typeof DatabaseSync | null = null
+/** 只读着打开一家存下的。已经打开过别的一家才能用。 */
+export function peek(dir: string): DatabaseSync { if (!Sqlite) throw new Error('数据库的程序还没载入'); return new Sqlite(path.join(dir, DB), { readOnly: true }) }
 export type Inbox = Awaited<ReturnType<typeof openInbox>>
 export const hasInbox = (dir: string): boolean => existsSync(path.join(dir, DB))
 export async function openInbox(dir: string, whose: { name: string; org: string }, log: Log) {
-  const { DatabaseSync: Database } = await import('node:sqlite'), f = path.join(dir, DB), files = path.join(dir, 'attachments')
+  const { DatabaseSync: Database } = await import('node:sqlite'), f = path.join(dir, DB), files = path.join(dir, 'attachments'); Sqlite = Database
   for (const d of [inboxRoot(), dir, files]) { mkdirSync(d, { recursive: true, mode: 0o700 }); if (process.platform !== 'win32') chmodSync(d, 0o700) }
   closeSync(openSync(f, 'a', 0o600)); if (process.platform !== 'win32') chmodSync(f, 0o600) // 先建好空文件：数据库旁边的临时文件会照它的权限来
   const db: DatabaseSync = new Database(f)
@@ -86,6 +94,8 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
   let twin: ((m: Msg) => string) | null = null
   /** 这件事别家已经提醒过没有，是的话返回是哪家；没有就算这一家提醒的。 */
   let already: ((what: string, at: number) => string) | null = null
+  /** 补来的这一条，退出了的那家已经提醒过没有。 */
+  let told: ((m: Msg) => boolean) | null = null
   const pending = createPending(db, dir)
   /** 要不要交给 bot。空的就是只存；返回的是不交的原因。 */
   let judge: ((m: Sender) => string) | null = null
@@ -96,7 +106,7 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     if (m.conv) put('conversations', m.conv, m.at, { title: m.title, ...(m.single !== null && { single: m.single ? 1 : 0 }) }); if (m.senderId) put('people', m.senderId, m.at, { name: m.sender })
     if (!met && m.single === false && !m.title) chore('group', m.conv) // 送来的群消息不带群名，头一次见到就去查一次
     if (fresh && FILE.test(m.text)) chore('file', m.id)
-    if (judge && (fresh || m.me)) { const why = fresh ? judge(m) : ''; if (!why) pending.message(m.id, m.me ? 'at' : m.single ? 'dm' : 'group', m.conv, m.filled, fresh) } return fresh
+    if (judge && (fresh || m.me)) { const why = fresh ? judge(m) : ''; if (!why && !(fresh && m.filled && told?.(m))) pending.message(m.id, m.me ? 'at' : m.single ? 'dm' : 'group', m.conv, m.filled, fresh) } return fresh
   }
   /** 主人自己说的不算重复，两边都要存：全自动靠它知道主人已经自己回了。 */
   const repeated = (m: Msg): boolean => { if (!twin || db.prepare('SELECT 1 FROM messages WHERE id=?').get(m.id)) return false; const me = (db.prepare("SELECT v FROM meta WHERE k='me'").get() as { v: string } | undefined)?.v; if (m.senderId ? m.senderId === me : m.sender === whose.name) return false; const why = twin(m); if (why) log.say(why); return !!why }
@@ -125,11 +135,10 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     twin(f: (m: Msg) => string): void { twin = f },
     /** 交给 bot 之前先问一声别家：审批、日程这些，两家各来一次的只提醒一次。 */
     already(f: (what: string, at: number) => string): void { already = f },
-    /** 这一条我这里有没有：编号一样，或者都是私聊、人和内容一样、相差不到 1 秒。 */
-    has(m: Msg): { gap: number } | null {
-      const same = db.prepare('SELECT at FROM messages WHERE id=?').get(m.id) as { at: number } | undefined; if (same) return { gap: 0 }; if (!m.single || !m.text || !m.sender) return null
-      const x = db.prepare('SELECT m.at FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.single=1 AND m.sender=? AND m.text=? AND abs(m.at-?)<1000 LIMIT 1').get(m.sender, m.text, m.at) as { at: number } | undefined; return x ? { gap: Math.max(1, Math.abs(x.at - m.at)) } : null
-    },
+    /** 这一条我这里有没有。 */
+    has: (m: Msg): { gap: number } | null => same(db, m),
+    /** 补来的，交给 bot 之前先问一声：退出了的那家提醒过没有。 */
+    told(f: (m: Msg) => boolean): void { told = f },
     /** 别家收到同一条，说是 @ 了主人的。 */
     met(id: string): void { if (run('UPDATE messages SET at_me=1 WHERE id=? AND at_me=0', id)) pending.message(id, 'at', '', false, false) },
     /** 以前会报「谁带着 AI 标记用主人的名义发了」，现在不报了。留下的收干净：排着没交的不再交，记着的不再用。 */

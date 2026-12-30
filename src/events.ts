@@ -41,11 +41,15 @@ const OVERLAP = 3 * MINUTE, FILL_DAYS = 7, DAY = 86400000
 /** 收着收着自己退出了，隔多久再开。连续好着 10 分钟就从头算。 */
 /** 分开开着的，都稳了多久以后合起来；看到别的监听程序，最多等它多久退干净。 */
 const GLUE = 2000, RIVAL_WAIT = 2000
+/** 断了以后一直没连回来，而网络一直是通的：满几分钟就把监听关掉、让 dws 的后台也换新，再重新开。第几次等几分钟；用完了就不再重开，dws 自己还在连。连稳 10 分钟就从头算。 */
+const STUCK = [5, 15, 30]
+/** 隔多久看一次断着的连回来没有。测试里改短。 */
+const step = (): number => Number(process.env.DINGTALK_ORCA_STUCK_STEP) || MINUTE
 const DROPS = [1000, MINUTE / 2, 5 * MINUTE, 30 * MINUTE]
 /** 没开成。hold：不再自动试，等人点；conflict：等另一个程序停了再开。 */
 type Fail = { why: string; hold: boolean; conflict: boolean; clear: number }
 /** 一种事件一个。run 可以是几种合用的；alone：合着开没成过，这一次运行里就单独开。used、tries：自动再试用掉的、一共开了几次；until、base：几点以前不能再试，和当时的原因；halt：断了就别再翻记录。 */
-type Lane = { kind: Kind; name: string; run: Listener | null; alone: boolean; up: boolean; /** 这一次什么时候连上的，0 是还没连上过。 */ upAt: number; used: number; tries: number; until: number; base: string; drops: number; again: NodeJS.Timeout | undefined; lost: NodeJS.Timeout | undefined; settle: () => void; halt: AbortController }
+type Lane = { kind: Kind; name: string; run: Listener | null; alone: boolean; up: boolean; /** 这一次什么时候连上的，0 是还没连上过。 */ upAt: number; /** 收着的时候断的，从几点断到现在；没断就是 0。 */ outAt: number; used: number; tries: number; until: number; base: string; drops: number; again: NodeJS.Timeout | undefined; lost: NodeJS.Timeout | undefined; settle: () => void; halt: AbortController }
 /** 默认：不收。副驾驶：都收，只提醒主人。全自动：都收，bot 自己判断，回复由插件用主人的名义发。 */
 export type Mode = 'off' | 'copilot' | 'auto'
 export const MODE_NAMES: Record<Mode, string> = { off: '默认', copilot: '副驾驶', auto: '全自动' }
@@ -55,8 +59,8 @@ export type Halt = { why: 'paused' | 'gone' | 'choose' | 'auth' | 'denied' | 'se
 /** 照这个来收：哪种模式、交给哪个 bot。 */
 export type Plan = { mode: 'copilot' | 'auto'; bot: { id: string; name: string } }
 export type Events = ReturnType<typeof createEvents>
-export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void; /** 登录还能不能用。 */ usable: () => boolean; /** 整台电脑上主人关掉的那几种。 */ shut: () => Kind[]; /** 选的 bot 没了。 */ gone: () => void; /** 登录着几家时是这一家的叫法，只有一家就是空的。 */ org: () => string; /** 别家已经存了同一条没有，是的话返回原因。 */ twin: (m: Msg) => string; /** 这件事别家已经提醒过没有，是的话返回是哪家；没有就算这一家提醒的。 */ already: (what: string, at: number) => string; /** 写给 bot 看的「公司:人」，它用 dws 时照着写。写不了就是空的。 */ profile: () => string }) {
-  const { log } = o, lanes = ALL.map((kind): Lane => ({ kind, name: `收${KINDS[kind].name}`, run: null, alone: false, up: false, upAt: 0, used: 0, tries: 0, until: 0, base: '', drops: 0, again: undefined, lost: undefined, settle: () => {}, halt: new AbortController() })), laneOf = (k: Kind): Lane => lanes[ALL.indexOf(k)]!
+export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void; /** 登录还能不能用。 */ usable: () => boolean; /** 整台电脑上主人关掉的那几种。 */ shut: () => Kind[]; /** 选的 bot 没了。 */ gone: () => void; /** 登录着几家时是这一家的叫法，只有一家就是空的。 */ org: () => string; /** 别家已经存了同一条没有，是的话返回原因。 */ twin: (m: Msg) => string; /** 这件事别家已经提醒过没有，是的话返回是哪家；没有就算这一家提醒的。 */ already: (what: string, at: number) => string; /** 补来的这一条，退出了的哪家已经提醒过；没有就是空的。 */ told: (m: Msg) => string; /** 写给 bot 看的「公司:人」，它用 dws 时照着写。写不了就是空的。 */ profile: () => string }) {
+  const { log } = o, lanes = ALL.map((kind): Lane => ({ kind, name: `收${KINDS[kind].name}`, run: null, alone: false, up: false, upAt: 0, outAt: 0, used: 0, tries: 0, until: 0, base: '', drops: 0, again: undefined, lost: undefined, settle: () => {}, halt: new AbortController() })), laneOf = (k: Kind): Lane => lanes[ALL.indexOf(k)]!
   let who: Account | null = null, box: Inbox | null = null, boxWhy = '', paused = false, dead = false, trimmed = 0
   /** 想开着的；没开成的；点开以后还没有收成过的（all 是进副驾驶时一起开的）。试完了还是没开成，开关回到关，下次启动不会自己去开。 */
   const want = new Set<Kind>(), failed = new Map<Kind, Fail>(), asked = new Map<Kind, 'one' | 'all'>(), last = new Map<Kind, number>()
@@ -83,7 +87,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   // ---------- 开和关 ----------
   // 每个 dws 要占几十 MB，所以能合就合，没试过的也先合着开。合着开时有一种开不了，dws 会把刚订好的几种都退掉：它说得出是哪一种，就去掉那一种再合着开；说不出，才退回一种一个，试清楚了再合起来。
   // 邮件要另外带邮箱地址，dws 不让它和别的合着，单独一个。
-  async function shut(l: Lane, why: string): Promise<void> { clearTimeout(l.again); clearTimeout(l.lost); waiting.delete(l); l.halt.abort(); l.settle(); const r = l.run; l.run = null; l.up = false; if (r && !lanes.some((x) => x.run === r)) await r.stop(why) }
+  async function shut(l: Lane, why: string, patient = false): Promise<void> { clearTimeout(l.again); clearTimeout(l.lost); waiting.delete(l); l.halt.abort(); l.settle(); const r = l.run; l.run = null; l.up = false; if (r && !patient) l.outAt = 0; if (r && !lanes.some((x) => x.run === r)) await r.stop(why, patient) }
   const mates = (l: Lane): Lane[] => (l.run ? lanes.filter((x) => x !== l && x.run === l.run) : [])
   /** 只关一种。和它合着开的那几种，重新合着开一个。先关后开，不能反过来：同一种事件 dws 每次订的编号可能一样，旧的后退，会把新订的也退掉，看着连着却什么都收不到。断开的几秒里，聊天会补。 */
   async function off(l: Lane): Promise<void> { const rest = mates(l); await shut(l, `关掉「${KINDS[l.kind].name}」`); if (rest.length) await open(rest, `关掉「${KINDS[l.kind].name}」，别的重新合着开`) }
@@ -123,8 +127,8 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   async function start(ls: Lane[], cli: string): Promise<void> {
     const l = ls[0]!, name = `收${names(ls.map((x) => x.kind))}`; let args = ls.flatMap((x) => KINDS[x.kind].keys); for (const x of ls) x.tries++; if (l.kind === 'mail') { const which = await mailbox(l, cli); if (!which.length || !wanted(l)) return changed(); args = [...args, ...which] }
     log.say(`${name}：开始，第 ${Math.max(...ls.map((x) => x.tries))} 次${ls.length > 1 ? `，${ls.length} 种合着开` : ''}`); const b = box, settled = new Promise<void>((r) => { for (const x of ls) { x.upAt = 0; x.settle = r } }), mine = (): Lane[] => ls.filter((x) => x.run === run)
-    const run: Listener = listen({ cli, one: nativeDws(cli, log), args: [...args, ...profile()], log, name, got: (r) => { if (box === b) got(r) }, link: (x) => { for (const y of mine()) link(y, x) }, ended: (e) => { const all = mine(); if (all.length > 1 && !all.some((y) => y.upAt)) apart(all, e); else for (const y of all) ended(y, e) } })
-    for (const x of ls) { x.run = run; slow(x) } const t = setTimeout(l.settle, 1500); await settled; clearTimeout(t)
+    const run: Listener = listen({ cli, one: nativeDws(cli, log), args: [...args, ...profile()], log, name, got: (r) => { if (box === b) got(r) }, link: (x) => { const ys = mine(); if (x === 'up') back(ys, run.bus()); for (const y of ys) link(y, x) }, ended: (e) => { const all = mine(); if (all.length > 1 && !all.some((y) => y.upAt)) apart(all, e); else for (const y of all) ended(y, e) } })
+    for (const x of ls) { x.run = run; slow(x) } guard(); const t = setTimeout(l.settle, 1500); await settled; clearTimeout(t)
   }
   /** 合着开没开成：说得出是哪一种，就算那一种没开成。dws 按顺序一种一种建，排在它前面的都建得成，接着合着开；后面的没试到，以前也没开成过的，先一种一个开。不能去掉一种就整批重来：没开通的有几种，前面的就要白建几次。说不出是哪一种，都改成一种一个开。 */
   function apart(ls: Lane[], e: Ended): void {
@@ -158,15 +162,50 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     } catch (e) { log.say(`查邮箱失败：${how(cli, args, r)}，${explain(e)}`); if (/domain\.notFound|不是由钉钉邮箱托管/i.test(r.err + r.out)) noMail(); else { const x = errorOf(r); miss(l, { ...x, held: false }, OFFLINE) } return [] }
   }
   function slow(l: Lane): void { clearTimeout(l.lost); l.lost = setTimeout(() => { fail(l.kind, OFFLINE + AGAIN); changed() }, MINUTE); l.lost.unref?.() }
+  // ---------- 断了一直连不回来 ----------
+  /** calm：网络连着通了几次还没连回来；renewed：重开过几次；oldBus：重开以前是哪个后台。 */
+  let watch: NodeJS.Timeout | undefined, calm = 0, renewed = 0, oldBus = 0, netNo = ''
+  const cut = (): Lane[] => lanes.filter((l) => l.run && !l.up)
+  /** 有断着的，就隔一分钟看一次，直到都连上。 */
+  function guard(): void { if (watch || dead) return; watch = setTimeout(() => { void glance().catch((e: unknown) => log.say(`看断着的连回来没有时出错：${explain(e)}`)).finally(() => { watch = undefined; if (cut().length) guard(); else { calm = 0; netNo = '' } }) }, step()); watch.unref?.() }
+  async function glance(): Promise<void> {
+    if (!cut().length || paused) return; const cli = o.cli(), no = cli ? await offline() : '没有 dws'
+    if (!cli || no) { if (!netNo) log.say(`断着的先不重开，网络也不通，等 dws 自己连：${no}`); netNo = no; calm = 0; return } if (netNo) { log.say('网络通了，等 dws 自己连回来'); netNo = '' }
+    calm++; if (renewed >= STUCK.length) { if (calm === STUCK[0]) log.say(`重开过 ${renewed} 次还是连不上，不再重开，dws 自己还在连`); return } if (calm < STUCK[renewed]!) return
+    calm = 0; await turn('断了一直连不上，重新开', () => renew(cli))
+  }
+  /** dws 的后台现在怎样。它要先问一次钉钉，钉钉没回答就查不成，返回空的。users 是还有几个程序接在上面。 */
+  async function bus(cli: string): Promise<{ pid: number; users: number; says: string } | null> {
+    const args = ['event', 'status', '-f', 'json', ...profile()], r = await cancelable(cli, args, 40000, quit.signal), e = r.code === 0 ? null : errorOf(r)
+    if (e) { log.say(`查 dws 的后台没查成：${how(cli, args, r)}，它说：${e.message}`); if (/load access token|not logged in|未登录/i.test(e.message)) o.look(); return null }
+    try { const x = (JSON.parse(r.out) as { bus?: { entry?: Rec; live?: Rec } }).bus, s = x?.live?.source_state as Rec | undefined, users = Array.isArray(x?.live?.consumers) ? new Set((x.live.consumers as Rec[]).map((c) => c.pid)).size : 0, pid = Number((x?.live?.bus as Rec | undefined)?.pid) || 0; return { pid, users, says: `${how(cli, args, r)}，${pid ? `后台 ${pid}，状态 ${String(s?.state)}，重连过 ${String(s?.reconnect_count)} 次，接着 ${users} 个程序` : '后台已经不在了'}` } } catch (x) { log.say(`查 dws 的后台没查清：${how(cli, args, r)}，${explain(x)}`); return null }
+  }
+  /** 关掉监听、让后台换新、再开。只重开监听不够：dws 的后台没人用了还要留 5 分钟，新开的又会接到同一个上面。钉钉没回答就什么都不动：这时候重开，新的也订不成。 */
+  async function renew(cli: string): Promise<void> {
+    const bad = cut(); if (!bad.length || paused) return; const out = Math.min(...bad.map((l) => l.outAt || Date.now() - STUCK[renewed]! * step())), was = await bus(cli); if (!was || !cut().length) { log.say(was ? '刚好自己连回来了，不重开' : `断了 ${span(Date.now() - out)}，后台的情况没查成，先不重开，过几分钟再看`); return }
+    renewed++; oldBus = was.pid; log.say(`断了 ${span(Date.now() - out)}，网络是通的，dws 一直没连回来，关掉重新开，第 ${renewed} 次，最多 ${STUCK.length} 次。${was.says}`)
+    const ls = lanes.filter((l) => l.run), t0 = Date.now(), closed = Promise.all(ls.map((l) => shut(l, '断了一直连不上', true))).then(() => true), again = async (): Promise<void> => {
+      const go = ls.filter((l) => wanted(l) && !l.run); if (!go.length) { log.say('等它退完的时候已经不用重开了：停下了，或者已经开着'); return } const now = await bus(cli); if (now?.users) log.say(`还有别的程序接在这个后台上，不去停它。${now.says}`)
+      else if (now?.pid) { const args = ['event', 'stop', '--all', '--yes', ...profile()], r = await cancelable(cli, args, 40000, quit.signal); log.say(`让 dws 的后台退出：${how(cli, args, r)}${r.code === 0 ? '' : `，没成，它说：${reason(r)}`}`) }
+      await open(go, '断了一直连不上，重新开')
+    }
+    let t: NodeJS.Timeout | undefined; const done = await Promise.race([closed, new Promise<boolean>((r) => { t = setTimeout(() => r(false), step()) })]); clearTimeout(t)
+    if (done) { log.say(`监听都退干净了，${Date.now() - t0}ms`); return again() } log.say(`等了 ${span(step())}，监听还没退完，不强行结束，等它退完再开`); void closed.then(() => turn('断了一直连不上，重新开', again))
+  }
+  /** 断过又连上了：断了多久、补得到补不到，和后台换了没有。 */
+  function back(ls: Lane[], pid: number): void {
+    if (oldBus && pid) { log.say(pid === oldBus ? `重开以后接的还是原来那个后台 ${pid}` : `重开以后换成了新的后台：${oldBus} 换成 ${pid}`); oldBus = 0 }
+    const was = ls.filter((l) => l.outAt), at = Math.min(...was.map((l) => l.outAt)), lost = was.filter((l) => !CHAT.includes(l.kind)); if (was.length) log.say(`${names(was.map((l) => l.kind))}：断了 ${span(Date.now() - at)}，现在恢复了${was.length > lost.length ? '。聊天去翻记录补' : ''}${lost.length ? `。${names(lost.map((l) => l.kind))}在这段时间里的补不到` : ''}`); for (const l of was) l.outAt = 0
+  }
   /** 连上以后断了，由 dws 自己重连，不用重新创建，不算在重试次数里。 */
   function link(l: Lane, x: 'up' | 'down'): void {
-    clearTimeout(l.lost); l.up = x === 'up'
+    if (x === 'down') { l.outAt ||= Date.now(); if (Date.now() - l.upAt > 10 * MINUTE) renewed = 0; guard() } clearTimeout(l.lost); l.up = x === 'up'
     if (l.up) { if (l.tries > 1) log.say(`${l.name}：第 ${l.tries} 次开成了`); l.used = l.tries = l.until = 0; l.upAt = Date.now(); failed.delete(l.kind); asked.delete(l.kind); box?.set(`ok.${l.kind}`, '1'); if (box && !box.get(`from.${l.kind}`)) box.set(`from.${l.kind}`, String(Date.now())); l.settle(); backIn(l); if (mates(l).length) clumsy = glueAt = 0; glue() } else { l.halt.abort(); slow(l) }
     changed()
   }
   /** 监听自己退出了。收着的时候退的，是它的程序没了，隔一会儿重新开；没连上就退的，是没开成。 */
   function ended(l: Lane, e: Ended): void {
-    const was = l.upAt > 0; l.run = null; l.up = false; clearTimeout(l.lost); l.halt.abort(); if (e.login) o.look()
+    const was = l.upAt > 0; if (was) l.outAt ||= Date.now(); l.run = null; l.up = false; clearTimeout(l.lost); l.halt.abort(); if (e.login) o.look()
     if (!was && l.kind === 'mail' && !oldMail && /unknown flag: --email-uid\b/.test(e.why)) { oldMail = true; log.say(`${l.name}：dws 不认 --email-uid，可能是旧版本，改成按邮箱地址收，发到别名的收不到`); l.settle(); void turn('改按邮箱地址收', () => open([l])); return changed() }
     if (was) { if (Date.now() - l.upAt > 10 * MINUTE) l.drops = 0; const s = DROPS[Math.min(DROPS.length - 1, l.drops++)]!; if (l.drops > 1) fail(l.kind, OFFLINE + AGAIN); log.say(`${l.name}：收着的时候退出了，${s / 1000} 秒后重新开，连续第 ${l.drops} 次`); later(l, Date.now() + s) }
     else { if (e.server && !e.held && !e.retryable) box?.set(`ok.${l.kind}`, '0'); miss(l, e, e.held ? l.base || '现在还不能再试' : e.login ? '钉钉登录失效了，请重新扫码登录' : e.net || !e.server ? OFFLINE : said(e)) }
@@ -194,6 +233,8 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     if (Number(box.get(`done.${k}`))) gaps.set(k, { tries: 0, next: 0, why: '' }); else box.set(`done.${k}`, String(Date.now()))
     void fillAll()
   }
+  /** 这次补的里面，退出了的哪家提醒过几条。 */
+  const heard = new Map<string, number>()
   let filling = false
   async function fillAll(): Promise<void> {
     if (filling) return; filling = true
@@ -201,12 +242,12 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   }
   async function fillOne(k: Kind, g: { tries: number; next: number; why: string }): Promise<void> {
     const ks = k === 'at' ? [k] : BOTH.filter((x) => gaps.has(x) && laneOf(x).up), name = names(ks), want1 = (single: boolean | null): boolean => k === 'at' || single === null || want.has(single ? 'dm' : 'group') // 私聊和群消息是一起翻出来的
-    const b = box!, stop = laneOf(k).halt.signal, at = k === 'at', t0 = Date.now(), done = Math.min(...ks.map((x) => Number(b.get(`done.${x}`)) || t0)), floor = t0 - FILL_DAYS * DAY; let from = Math.max(done - OVERLAP, floor), all = 0, fresh = 0; const begin = from
+    const b = box!, stop = laneOf(k).halt.signal, at = k === 'at', t0 = Date.now(), done = Math.min(...ks.map((x) => Number(b.get(`done.${x}`)) || t0)), floor = t0 - FILL_DAYS * DAY; let from = Math.max(done - OVERLAP, floor), all = 0, fresh = 0; const begin = from; heard.clear()
     if (done < floor) { for (const x of ks) b.set(`from.${x}`, String(floor)); log.say(`「${name}」停了 ${span(t0 - done)}，只补最近 ${FILL_DAYS} 天`) }
     try {
       if (me.due()) await me.look()
       while (from < t0) { const to = Math.min(from + DAY, t0), n = await page(b, at, from, to, stop, want1); all += n.all; fresh += n.fresh; if (stop.aborted) return; for (const x of ks) b.set(`done.${x}`, String(to)); from = to }
-      if (gaps.get(k) === g) for (const x of ks) gaps.delete(x); pilot.kick(); log.say(`补「${name}」断开期间的：${span(t0 - begin)}里有 ${all} 条，新的 ${fresh} 条，用了 ${Date.now() - t0}ms${g.tries ? `，第 ${g.tries + 1} 次才成` : ''}`); if (g.why) changed()
+      if (gaps.get(k) === g) for (const x of ks) gaps.delete(x); pilot.kick(); log.say(`补「${name}」断开期间的：${span(t0 - begin)}里有 ${all} 条，新的 ${fresh} 条，用了 ${Date.now() - t0}ms${g.tries ? `，第 ${g.tries + 1} 次才成` : ''}`); if (g.why) changed(); for (const [org, n] of heard) log.say(`里面有 ${n} 条，「${org}」退出以前已经提醒过，只存下，不再提醒`)
     } catch (e) { if (stop.aborted) return; const wait = [1, 5, 30][Math.min(2, g.tries++)]!; g.next = Date.now() + wait * MINUTE; g.why = (e as Error).message; log.say(`补「${name}」断开期间的，没成：${explain(e)}，${wait} 分钟后再试`); changed() }
   }
   /** 翻一段时间的聊天记录。太多、没翻完的，拆成两半再翻。 */
@@ -285,7 +326,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   function trim(): void { const x = o.limits(); if (!x || !box) return; trimmed = Date.now(); box.trim(x.personalDays) }
   async function enter(w: Account): Promise<void> {
     boxWhy = ''; try { box = await openInbox(inboxDir(w.corpId, w.userId), { name: w.name, org: w.org }, log); trim() } catch (e) { boxWhy = `存个人事件的文件打不开：${(e as Error).message}`; log.say(`存个人事件的文件打不开：${explain(e)}`); throw new Error(boxWhy, { cause: e }) }
-    box.twin(o.twin); box.already(o.already); old(box); box.sweep(); for (const k of ALL) { const t = Number(box.get(`last.${k}`)); if (t) last.set(k, t) } const id = box.get('me'); if (id) log.hideId(id)
+    box.twin(o.twin); box.already(o.already); box.told((m) => { const w = o.told(m); if (w) heard.set(w, (heard.get(w) ?? 0) + 1); return !!w }); old(box); box.sweep(); for (const k of ALL) { const t = Number(box.get(`last.${k}`)); if (t) last.set(k, t) } const id = box.get('me'); if (id) log.hideId(id)
   }
   /** 0.2.0 只收不处理，现在要有 bot 才收。原来开着的：停下，记着是哪几种；「钉钉消息」拆成私聊和群消息，记着的各抄一份。存下的不动。 */
   function old(b: Inbox): void {
@@ -308,7 +349,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   const leave = (need: '' | 'gone', why = need ? '选的 bot 不在了' : '主人切回了默认'): Promise<unknown> => turn('停止监听', async () => {
     if (mode === 'off') { if (!need && box?.get('need')) { box.set('need', ''); box.pending.clear(); log.say('个人事件：先用默认') } return } if (need) box?.set('was', mode); log.say(`个人事件：回到默认，停止监听，因为${why}`); mode = 'off'; bot = null; box?.set('mode', ''); box?.set('need', need); want.clear(); asked.clear(); failed.clear(); gaps.clear(); await Promise.all([stopAll(why), pilot.stop(need ? 'swap' : 'off')]); if (box) for (const k of CHAT) { box.set(`done.${k}`, ''); box.set(`from.${k}`, '') } for (const l of lanes) Object.assign(l, { used: 0, tries: 0, drops: 0 })
   }).then(() => { changed(); o.moved() })
-  function drop(): void { mode = 'off'; bot = null;  box?.close(); box = null; boxWhy = ''; want.clear(); asked.clear(); failed.clear(); gaps.clear(); last.clear(); rival = clumsy = glueAt = 0; for (const l of lanes) Object.assign(l, { alone: false, used: 0, tries: 0, until: 0, base: '', drops: 0 }) }
+  function drop(): void { mode = 'off'; bot = null;  box?.close(); box = null; boxWhy = ''; want.clear(); asked.clear(); failed.clear(); gaps.clear(); last.clear(); rival = clumsy = glueAt = calm = renewed = oldBus = 0; for (const l of lanes) Object.assign(l, { alone: false, outAt: 0, used: 0, tries: 0, until: 0, base: '', drops: 0 }) }
   /** 半分钟看一次：连着就把「收全到什么时候」往前挪；别的程序停了没有；过期的清掉。 */
   const tick = setInterval(() => {
     if (dead || !box) return
@@ -360,7 +401,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     /** 从这一刻起不再替主人发。 */
     quiet: (): void => pilot.quiet(true), mode: (): Mode => mode, bad: (): string => boxWhy,
     /** 别家来问：这一条你存了没有。编号一样；或者都是私聊、发的人和内容一样、只差一点点时间，返回差多少毫秒。 */
-    has(m: Msg): { gap: number } | null { return box?.has(m) ?? null }, met: (id: string): void => { box?.met(id); pilot.kick() },
+    has(m: Msg): { gap: number } | null { return box?.has(m) ?? null }, /** 存东西的文件夹，没开着就是空的。 */ dir: (): string => box?.dir ?? '', met: (id: string): void => { box?.met(id); pilot.kick() },
     /** 要退出登录了：先停下，等退完再说。返回的函数用来接着收。 */
     async hold(why: string): Promise<() => void> { paused = true; pilot.hold(true); await turn('停下', () => stopAll(why)); changed(); return () => { paused = false; pilot.hold(false); void turn('接着收', async () => { if (!who || mode === 'off') { log.say('没有接着收：这一家已经退出，或者没在监听'); return } void work(); recheck(); await open(lanes, '接着收') }) } },
     /** 现在是哪一种，交给哪个 bot；last 是最近一次选的 bot。 */
@@ -392,6 +433,6 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     },
     /** 全部删除时用：停下，合上文件。 */
     clear: (): Promise<unknown> => turn('清空个人事件', async () => { await stopAll('主人点了全部删除'); await pilot.stop('off'); drop() }),
-    async stop(): Promise<void> { dead = true; clearInterval(tick); pilot.end(); await Promise.all([stopAll('插件要停了'), pilot.stop('sleep')]); await Promise.race([line, new Promise((r) => setTimeout(r, 1500))]); box?.close(); box = null }
+    async stop(): Promise<void> { dead = true; clearInterval(tick); clearTimeout(watch); pilot.end(); await Promise.all([stopAll('插件要停了'), pilot.stop('sleep')]); await Promise.race([line, new Promise((r) => setTimeout(r, 1500))]); box?.close(); box = null }
   }
 }

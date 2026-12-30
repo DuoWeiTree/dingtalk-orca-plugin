@@ -2,9 +2,11 @@
 import { assert } from 'orca/testing'
 import { HOUR, MINUTE, plan } from '../src/retry'
 import { quiet, until } from './box'
-import { IM, pc, test } from './events-box'
+import { IM, old, pc, test } from './events-box'
 import { netDown } from './help'
 const CAL = 'user_calendar_event_changed', TODO = 'user_todo_task_create', MEET = 'user_meeting_started', TASK = 'user_oa_approval_task_created'
+/** 隔多久看一次断着的连回来没有，平时是一分钟。0 是照平时。 */
+const FASTER = (ms: number): void => { process.env.DINGTALK_ORCA_STUCK_STEP = String(ms) }
 
 test('试几次、隔多久：说不能试就不试；没说的 1 次；说能试的 2 次，之后一小时一次；它自己挡下的，等到点再试 1 次', () => {
   const now = 1e12, at = now + 31000, m = (retryable?: boolean, x = {}) => ({ retryable, until: at, held: false, ...x }); assert.deepEqual(plan(m(false), 0, now), { next: 0, used: 0 }); assert.deepEqual([plan(m(), 0, now), plan(m(), 1, now)], [{ next: at + 1000, used: 1 }, { next: 0, used: 1 }])
@@ -36,4 +38,32 @@ test('自己退出过、连着退：隔得越来越久；断着的时候退出�
 test('安静久了 dws 报「空闲」：还是正常接收，不写最近问题；真断了才写', async () => {
   const b = await pc(); await b.open('todo'); b.dws.feed({ say: 'idle' }); await quiet(800); assert.equal((await b.row('todo')).status, 'on'); assert.deepEqual((await b.state()).issues, []); assert.ok(!/断了，dws 在重连/.test(b.logs()))
   b.dws.feed({ say: 'reconnecting' }); await b.is('todo', 'opening'); b.dws.feed({ say: 'idle' }); await b.is('todo', 'on')
+})
+test('钉钉到点关掉长连接，dws 自己重连好了，这时没有新事件，它报的是 degraded：也是连着，不写最近问题，断开期间的聊天照补', async () => {
+  const b = await pc(); await b.tap('dm', 'todo'); await until('合到一起', () => b.dws.live().length === 1 && /补「私聊消息」/.test(b.logs())); await b.is('dm', 'on'); b.dws.set({ history: [{ ...old('h1', '断开时来的'), singleChat: true }] }); b.dws.feed({ say: 'reconnecting' }); await b.is('dm', 'opening'); b.dws.feed({ say: 'degraded' }); await b.is('dm', 'on'); await b.is('todo', 'on')
+  await b.rows('messages', 1); assert.deepEqual((await b.state()).issues, []); assert.match(b.logs(), /又连上了，断了 0 秒，dws 自己重连了 1 次（degraded）/); assert.match(b.logs(), /私聊消息、待办：断了 0 秒，现在恢复了。聊天去翻记录补。待办在这段时间里的补不到/)
+})
+test('断了一直连不上，网络是通的：关掉重开，后台也换成新的，就好了', async () => {
+  FASTER(60); try {
+    const b = await pc(); await b.open('todo'); b.dws.set({ badBus: 1 }); b.dws.feed({ say: 'reconnecting' }); await until('重开了', () => /重开以后换成了新的后台：1 换成 2/.test(b.logs())); await b.is('todo', 'on'); assert.equal(b.dws.live().length, 1); assert.equal(b.dws.did('event stop --all --yes').length, 1); assert.deepEqual((await b.state()).issues.filter((x) => !x.endAt), [])
+    assert.match(b.logs(), /网络是通的，dws 一直没连回来，关掉重新开，第 1 次，最多 3 次。.*后台 1，状态 reconnecting，重连过 7 次/); assert.match(b.logs(), /监听都退干净了/); await quiet(500); assert.equal(b.dws.did('event stop').length, 1); assert.ok(!/关不掉/.test(b.logs()))
+  } finally { FASTER(0) }
+})
+test('换了也没用：最多重开三次，一次比一次隔得久，然后不再重开', async () => {
+  FASTER(30); try {
+    const b = await pc(); await b.open('todo'); b.dws.set({ badBus: 1, alien: true }); b.dws.feed({ say: 'reconnecting' }); await until('到头了', () => /重开过 3 次还是连不上，不再重开/.test(b.logs()), 20000); await quiet(1500)
+    assert.deepEqual([...new Set(b.logs().match(/关掉重新开，第 \d 次/g))], [1, 2, 3].map((n) => `关掉重新开，第 ${n} 次`)); assert.equal(b.dws.did('event stop').length, 0); assert.match(b.logs(), /还有别的程序接在这个后台上，不去停它/); b.dws.feed({ say: 'connected' }); await b.is('todo', 'on'); assert.match(b.logs(), /重开以后接的还是原来那个后台 1/)
+  } finally { FASTER(0) }
+})
+test('断着的时候网络不通，或者钉钉没回答：不去重开；网通了、钉钉有回答了才重开', async () => {
+  FASTER(40); try {
+    const b = await pc(); await b.open('todo'); const n = b.dws.creates(TODO); netDown(true); b.dws.set({ badBus: 1, noStatus: true }); b.dws.feed({ say: 'reconnecting' }); await until('看出没网', () => /断着的先不重开，网络也不通/.test(b.logs())); await quiet(600); assert.equal(b.dws.did('event status').length, 0)
+    netDown(false); await until('钉钉没回答', () => /后台的情况没查成，先不重开/.test(b.logs())); assert.equal(b.dws.creates(TODO), n); assert.equal(b.dws.live().length, 1); b.dws.set({ noStatus: false }); await b.is('todo', 'on'); assert.equal(b.dws.creates(TODO), n + 1)
+  } finally { netDown(false); FASTER(0) }
+})
+test('重开时监听退得慢：等它自己退订完，不强行结束', async () => {
+  FASTER(60); try { const b = await pc(); await b.open('todo'); b.dws.set({ badBus: 1, slowExit: 3500 }); b.dws.feed({ say: 'reconnecting' }); await until('重开了', () => /换成了新的后台/.test(b.logs()), 15000); assert.ok(!/关不掉/.test(b.logs())) } finally { FASTER(0) }
+})
+test('重开时监听一分钟还没退完，这时主人切回了默认：等它退完也不再开，不去停后台', async () => {
+  FASTER(60); try { const b = await pc(); await b.open('todo'); b.dws.set({ badBus: 1, slowExit: 2500 }); b.dws.feed({ say: 'reconnecting' }); await until('在等', () => /监听还没退完，不强行结束，等它退完再开/.test(b.logs()), 15000); const n = b.dws.creates(TODO); await b.mode('off'); await until('不开了', () => /已经不用重开了/.test(b.logs()), 15000); await quiet(300); assert.equal(b.dws.creates(TODO), n); assert.equal(b.dws.did('event stop').length, 0); assert.ok(!/关不掉/.test(b.logs())) } finally { FASTER(0) }
 })
