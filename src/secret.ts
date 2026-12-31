@@ -1,6 +1,7 @@
 // 机器人密钥：每个绑定一份，只存在 Orca 给插件的机密存储里，由系统密码库加密。用不了就不存，不退回到文件。
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { Ticket } from './dingtalk/registration'
+import { told } from './text'
 const key = (bindingId: string): string => `robot.clientSecret.${bindingId}`
 type Host = Pick<OrcaWorkerApi, 'secrets' | 'host'>
 export const canKeep = async (orca: Host): Promise<boolean> => (await orca.host.call('secrets.protection', {})).status === 'os-keyring'
@@ -8,7 +9,7 @@ export const readSecret = (orca: Host, bindingId: string): Promise<string | null
 export const clearSecret = (orca: Host, bindingId: string): Promise<void> => orca.secrets.delete(key(bindingId))
 export async function keepSecret(orca: Host, bindingId: string, value: string): Promise<void> {
   await orca.secrets.set(key(bindingId), value)
-  if (await orca.secrets.get(key(bindingId)) !== value) throw new Error('存进机密存储后，读回来的不一样')
+  if (await orca.secrets.get(key(bindingId)) !== value) throw told('secret.mismatch')
 }
 // 正在等扫码的那一次。插件中途重启（Orca 重开、更新）后接着等，免得机器人建好了却没人接。里面的编号能换出密钥，所以也存在这里。
 const PENDING = 'connect.pending'

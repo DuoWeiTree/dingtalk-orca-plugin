@@ -1,6 +1,8 @@
 // 拿凭据去钉钉换一次令牌，看对不对。只为核对：令牌用完就扔，不连机器人、不收发消息。
 import { explain, type Log } from '../log'
-export type Verdict = { kind: 'ok' } | { kind: 'rejected' | 'unreachable'; why: string }
+import { m, type Text } from '../text'
+/** why 会到界面上：钉钉的原话照原样，自己写的说明是「哪一句」。 */
+export type Verdict = { kind: 'ok' } | { kind: 'rejected' | 'unreachable'; why: Text }
 export async function checkCredentials(apiBase: string, clientId: string, secret: string, log: Log, timeoutMs = 10000): Promise<Verdict> {
   const url = `${apiBase.replace(/\/+$/, '')}/v1.0/oauth2/accessToken`, t0 = Date.now(), took = () => `${Date.now() - t0}ms`
   try {
@@ -14,6 +16,6 @@ export async function checkCredentials(apiBase: string, clientId: string, secret
   } catch (e) {
     log.say(`核对凭据时连不上钉钉：${url}，${took()}，${explain(e)}`)
     const x = e as Error & { cause?: { code?: string } }
-    return { kind: 'unreachable', why: x.name === 'TimeoutError' ? `${timeoutMs / 1000} 秒没有回应` : `连不上（${x.cause?.code ?? x.name}）` }
+    return { kind: 'unreachable', why: x.name === 'TimeoutError' ? m('dt.noAnswer', { n: timeoutMs / 1000 }) : m('dt.unreachable', { code: x.cause?.code ?? x.name }) }
   }
 }

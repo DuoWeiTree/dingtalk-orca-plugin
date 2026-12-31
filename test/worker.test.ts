@@ -1,14 +1,17 @@
 import { assert, mockHost, mountWorker, test as base } from 'orca/testing'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { BotRow, Done, State } from '../src/protocol'
+import type { BotRow as RawRow, Done as RawDone, Shown, State as RawState } from '../src/protocol'
 import { waitScan } from '../src/dingtalk/registration'
 import { createLog } from '../src/log'
+import { localize } from '../src/text'
 import * as worker from '../src/worker'
 import { fakeDws, ME } from './dws'
-import { asker, BOTS, CLIENT, fakeDing, fakeOrca, SCAN_URL, SCANNED, SECRET, tmp } from './help'
+import { asker, BOTS, CLIENT, fakeDing, fakeOrca, SCAN_URL, SCANNED, SECRET, seen, tmp } from './help'
+/** 测试里看到的都是写成中文以后的样子，和面板上一样。要看英文的，自己拿 raw 再写。 */
+type State = Shown<RawState>; type Done = Shown<RawDone>; type BotRow = Shown<RawRow>
 const SAFE = { 'secrets.protection': { status: 'os-keyring' } }
-type Opt = { config?: object | string; results?: Record<string, unknown>; secrets?: Record<string, string>; bots?: unknown; /** 这台电脑上登录着钉钉的人；不写就是没装 dws。 */ me?: object }
+type Opt = { /** null：什么都还没有的新电脑，连设置文件夹都没有。 */ config?: object | string | null; results?: Record<string, unknown>; secrets?: Record<string, string>; bots?: unknown; /** 这台电脑上登录着钉钉的人；不写就是没装 dws。 */ me?: object }
 /** 假钉钉说扫码的是这个人。 */
 const SCANNER = { ...ME, corp_id: SCANNED.corp_id, user_id: SCANNED.user_id }
 /** 没通过的测试也要把后台停掉，不然它一直重连，整个测试退不出来。 */
@@ -16,14 +19,14 @@ const open = new Set<() => Promise<void>>()
 const test = (name: string, fn: () => Promise<void>) => base(name, async () => { try { await fn() } finally { for (const f of open) await f() } })
 /** 一台「新电脑」：空的统一目录、假 Orca、假钉钉。 */
 async function box(o: Opt = {}) {
-  const dir = tmp(), root = path.join(dir, 'home'), cfg = path.join(root, 'config.json'), ding = await fakeDing(); process.env.DINGTALK_ORCA_HOME = root; mkdirSync(root)
+  const dir = tmp(), root = path.join(dir, 'home'), cfg = path.join(root, 'config.json'), ding = await fakeDing(); process.env.DINGTALK_ORCA_HOME = root; if (o.config !== null) mkdirSync(root)
   const base = { version: 1, options: { apiBase: ding.base, scanBase: ding.base, orcaCli: fakeOrca(dir, o.bots ?? BOTS), ...(o.me && { dwsCli: fakeDws({ in: [{ ...ME, ...o.me }] }).cli }) } }
-  writeFileSync(cfg, typeof o.config === 'string' ? o.config : JSON.stringify({ ...base, ...o.config }))
+  if (o.config !== null) writeFileSync(cfg, typeof o.config === 'string' ? o.config : JSON.stringify({ ...base, ...o.config }))
   let secrets = o.secrets ?? {}, host = mockHost({ results: { ...SAFE, ...o.results }, secrets }), w = await mountWorker(worker, { host })
-  const until = async (what: string, ok: (s: State) => boolean): Promise<State> => { for (let i = 0; i < 300; i++) { const s = await w.request('state.get'); if (ok(s)) return s; await new Promise((r) => setTimeout(r, 15)) } throw new Error(`没等到：${what}`) }
+  const until = async (what: string, ok: (s: State) => boolean): Promise<State> => { for (let i = 0; i < 300; i++) { const s = seen(await w.request('state.get')); if (ok(s)) return s; await new Promise((r) => setTimeout(r, 15)) } throw new Error(`没等到：${what}`) }
   const b = {
     dir, root, cfg, ding, until, w: () => w, host: () => host, vault: () => Object.keys(host.data().secrets as object).sort(),
-    settle: () => until('检查完', (s) => !s.checking), ask: asker(() => w.request as never) as (n: string, i?: unknown) => Promise<Done>,
+    settle: () => until('检查完', (s) => !s.checking), ask: async (n: string, i?: unknown): Promise<Done> => seen(await asker(() => w.request as never)(n, i)) as Done, raw: (): Promise<RawState> => w.request('state.get'),
     /** 等这个 bot 的连接真的通了 */
     up: async (id: string): Promise<BotRow> => (await until(`${id} 通了`, (s) => !s.checking && s.rows.find((r) => r.botId === id)?.connection?.live?.since !== undefined && s.rows.find((r) => r.botId === id)!.connection!.health.word === '已连接')).rows.find((r) => r.botId === id)!,
     row: async (id: string): Promise<BotRow> => (await b.settle()).rows.find((r) => r.botId === id)!, scan: (botId = 'b1') => b.ask('connect.scan', { botId }), noScan: () => until('没有扫码了', (s) => !s.scan && !s.checking), status: (x: string) => until(`扫码状态 ${x}`, (s) => s.scan?.status === x && !s.checking),
@@ -48,7 +51,7 @@ test('别的电脑上的 bot：不显示，也不让在这里连', async () => {
 })
 test('扫码连接：一步步的状态都给面板；连好后主人、机器人名字自动记下；重启后还在', async () => {
   const b = await box({ me: SCANNER }); await b.settle(); b.ding.polls = ['WAITING', 'SCANNED', 'CREATING', 'SELECTING', 'CREATING', 'PUBLISHING', 'APPROVING', 'SUCCESS']; assert.ok((await b.scan()).ok); const s = await b.status('SUCCESS'); assert.match(s.scan!.message, /「小甲」已经连上钉钉机器人「小甲助手」/)
-  const seen = [...new Set((b.w().posts as { event?: string; payload?: State }[]).map((p) => p.payload?.scan).filter(Boolean).map((x) => `${x!.status}${x!.qr ? '+码' : ''}`))]; assert.deepEqual(seen, ['STARTING', 'WAITING+码', 'SCANNED', 'CREATING', 'SELECTING', 'PUBLISHING', 'APPROVING', 'SUCCESS'])
+  const steps = [...new Set((b.w().posts as { event?: string; payload?: State }[]).map((p) => p.payload?.scan).filter(Boolean).map((x) => `${x!.status}${x!.qr ? '+码' : ''}`))]; assert.deepEqual(steps, ['STARTING', 'WAITING+码', 'SCANNED', 'CREATING', 'SELECTING', 'PUBLISHING', 'APPROVING', 'SUCCESS'])
   const c = (await b.up('b1')).connection!; assert.deepEqual([c.robotName, c.health.word, c.ownerName, c.files], ['小甲助手', '已连接', '扫码的人', 'list']); await b.until('状态栏', () => bar(b) === '钉钉：连着 1 个')
   const saved = b.config().bindings; assert.equal(saved.length, 1); assert.equal(saved[0].owner.staffId, 'fake-staff-one'); assert.equal(saved[0].robot.corpId, SCANNED.corp_id, '是哪家公司的也存着'); assert.ok(!b.logs().includes(SCANNED.corp_id)); await b.until('刚连上就去看了一次', () => /刚扫码连上（人点的），1 个/.test(b.logs()) && /dev app get，.*人点的/.test(b.logs())); assert.equal(statSync(b.cfg).mode & 0o777, 0o600); assert.deepEqual(b.vault(), [`robot.clientSecret.${saved[0].id}`])
   assert.deepEqual(b.ding.calls.slice(0, 2).map((x) => x.body), [{}, { nonce: 'nonce-never-log', mode: 'STREAM', settings: '{"defaultRobotName":"小甲"}' }])
@@ -155,3 +158,43 @@ test('设置文件坏了：说出来，不许连接，也不动它；改好后�
 test('机密存储坏了：不会崩，说得清楚', async () => {
   const b = await box({ config: { bindings: [LINKED] }, results: { 'secrets.get': () => { throw new Error('存储坏了') }, 'secrets.protection': () => { throw new Error('查不了') } } }), s = await b.settle(); assert.deepEqual(s.problems.map((p) => p.id), ['keyring']); assert.match(s.rows[0]!.connection!.health.detail, /机密存储读不出来/); await b.end()
 })
+
+// ---------- 界面语言 ----------
+const CJK = /[\u3400-\u9fff]/
+/** 这台电脑的系统语言换成英文，用完换回来。 */
+const enSystem = async (fn: () => Promise<void>): Promise<void> => { const was = process.env.LC_ALL; process.env.LC_ALL = 'en_US.UTF-8'; try { await fn() } finally { process.env.LC_ALL = was } }
+type Box = Awaited<ReturnType<typeof box>>
+/** 记着的 Orca 界面语言；没记过是 null。 */
+const kept = (b: Box): string | null => { const f = path.join(b.root, 'locale.json'); return existsSync(f) ? readFileSync(f, 'utf8') : null }
+const bars = (b: Box): string[] => (b.host().callsOf('statusBar.update') as { text: string; tooltip: string }[]).flatMap((c) => [c.text, c.tooltip])
+const here = (b: Box, locale: string) => b.w().request('panel.here', { locale })
+
+test('从旧版升上来（有设置文件，没记过 Orca 的语言）：系统是英文也先用中文；面板报来才照 Orca 的，记下来，重启还照它；设置文件一个字没动', () => enSystem(async () => {
+  const b = await box({ config: { bindings: [LINKED] }, secrets: KEY }), before = readFileSync(b.cfg, 'utf8'); await b.up('b1'); await b.until('状态栏', () => bar(b) === '钉钉：连着 1 个')
+  assert.ok(bars(b).every((x) => !/DingTalk/.test(x)), bars(b).join('｜')); const r = await b.raw(); assert.deepEqual([r.lang, r.language], ['zh', 'auto']); assert.equal(kept(b), null, '面板没报以前不记')
+  assert.match(b.logs(), /界面语言：中文（启动；设置里选的 auto，Orca 报的 还没报过，旧版升上来的先用中文，系统 en_US\.UTF-8）/)
+  await here(b, 'en-US'); await b.until('状态栏换成英文', () => bar(b) === 'DingTalk: 1 connected'); assert.equal((await b.raw()).lang, 'en'); assert.equal(kept(b), '{"orca":"en-US"}'); assert.match(b.logs(), /界面语言：英文（面板报来 Orca 的界面语言；设置里选的 auto，Orca 报的 en-US，系统/)
+  await b.restart(); await b.up('b1'); await b.until('状态栏', () => bar(b) === 'DingTalk: 1 connected'); assert.ok(bars(b).every((x) => !CJK.test(x.replaceAll('小甲', ''))), `重启以后从头就是英文（bot 的名字不算）：${bars(b).join('｜')}`); assert.equal((await b.raw()).lang, 'en')
+  await here(b, 'zh-CN'); await b.until('又换回中文', () => bar(b) === '钉钉：连着 1 个'); assert.equal(kept(b), '{"orca":"zh-CN"}'); await here(b, 'zh-CN'); await here(b, ''); assert.equal((await b.raw()).lang, 'zh', '没报的那一次不算')
+  assert.equal(readFileSync(b.cfg, 'utf8'), before, '设置文件变了'); await b.end()
+}))
+test('新装的（设置文件夹都还没有）：照系统语言，记一笔；面板没开过，重启也不会当成旧版；面板报了就照 Orca', () => enSystem(async () => {
+  const b = await box({ config: null }), s = await b.raw(); await b.settle(); assert.equal(s.lang, 'en'); assert.ok(bars(b).length && bars(b).every((x) => /^DingTalk: /.test(x) && !CJK.test(x)), bars(b).join('｜')); assert.equal(kept(b), '{"orca":""}')
+  assert.match(b.logs(), /界面语言：英文（启动；设置里选的 auto，Orca 报的 还没报过，系统 en_US\.UTF-8）/); const en = localize(await b.raw(), 'en'); assert.ok(en.problems.length && !CJK.test(JSON.stringify(en)), `英文界面里还有中文：${JSON.stringify(en).match(/.{0,30}[\u3400-\u9fff].{0,30}/)?.[0]}`)
+  await b.restart(); await b.settle(); assert.equal((await b.raw()).lang, 'en'); assert.ok(bars(b).every((x) => !CJK.test(x)), bars(b).join('｜')); assert.ok(!/旧版升上来/.test(b.logs()))
+  await here(b, 'zh-Hans-CN'); await b.until('照 Orca 换成中文', () => /^钉钉：/.test(bar(b))); assert.equal(kept(b), '{"orca":"zh-Hans-CN"}'); await b.end()
+}))
+test('新装的，系统是中文：就是中文', async () => { const b = await box({ config: null }); await b.settle(); assert.equal((await b.raw()).lang, 'zh'); assert.ok(bars(b).every((x) => /^钉钉：/.test(x)), bars(b).join('｜')); await b.end() })
+test('手动换语言：马上生效，正显示着的问题和状态栏跟着换；写进设置，重启还记得；选了的不跟 Orca，选回跟随才跟；不认识的不收；全部删除后回到跟随', async () => {
+  const b = await box({ results: { 'secrets.protection': { status: 'unavailable' } } }), s = await b.settle(); assert.match(s.problems[0]!.how, /密钥环/); assert.match(bar(b), /^钉钉：/)
+  assert.deepEqual(await b.ask('lang.set', { language: 'en' }), { ok: true, message: '已保存' }); const r = await b.raw(); assert.deepEqual([r.lang, r.language], ['en', 'en']); await b.until('状态栏', () => /^DingTalk: /.test(bar(b)) && !CJK.test(bars(b).at(-1)!))
+  const en = localize(r, 'en'); assert.equal(en.problems.length, 1); assert.ok(!CJK.test(JSON.stringify([en.overall, en.problems, en.issues.map((i) => [i.badge, i.msg])])), JSON.stringify(en.problems)); assert.match(localize(r, 'zh').problems[0]!.how, /密钥环/, '同一份情况，两种语言都写得出来')
+  assert.equal(b.config().options.language, 'en'); assert.match(b.logs(), /界面语言：英文（改了设置；设置里选的 en/)
+  await b.restart(); await b.settle(); assert.equal((await b.raw()).lang, 'en'); assert.ok(bars(b).every((x) => !CJK.test(x)), bars(b).join('｜'))
+  await here(b, 'zh-CN'); assert.equal((await b.raw()).lang, 'en', '选了英文的不跟 Orca'); assert.equal(kept(b), '{"orca":"zh-CN"}')
+  assert.ok((await b.ask('lang.set', { language: 'auto' })).ok); assert.deepEqual([(await b.raw()).lang, (await b.raw()).language, b.config().options.language], ['zh', 'auto', undefined]); await b.until('状态栏', () => /^钉钉：/.test(bar(b)))
+  for (const bad of ['fr', '', 'EN', 3, null]) { const d = await b.ask('lang.set', { language: bad }); assert.deepEqual([d.ok, d.message], [false, '没有这个选项'], String(bad)) } assert.equal(b.config().options.language, undefined)
+  await here(b, 'en-GB'); assert.equal((await b.raw()).lang, 'en'); assert.ok((await b.ask('lang.set', { language: 'zh' })).ok); assert.deepEqual([(await b.raw()).lang, (await b.raw()).language], ['zh', 'zh'])
+  assert.ok((await b.ask('wipe.all', { agreed: true })).ok); const z = await b.raw(); assert.deepEqual([z.lang, z.language, kept(b)], ['en', 'auto', '{"orca":"en-GB"}'], '设置回到跟随，Orca 的语言还记着'); await b.end()
+})
+

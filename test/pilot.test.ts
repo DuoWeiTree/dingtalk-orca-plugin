@@ -9,7 +9,7 @@ import { inboxRoot, openInbox } from '../src/store/inbox'
 import type { Wait } from '../src/store/pending'
 import { quiet, until } from './box'
 import { dirOf, FAST, IM, news, next, pc, say, silent, sql, test } from './events-box'
-import { answer } from './help'
+import { answer, seen } from './help'
 
 test('什么时候交：同一个会话停一停就交，一直说也最多一分钟；审批、会议也停一停就交，各合成一批；别的从第一件起攒够时间；补来的合成一批', () => {
   const w = (kind: Wait['kind'], conv: string, came: number, late = false): Wait => ({ id: `${kind}${conv}${came}`, kind, object: '', conv, came, late, note: '' }), at = (all: Wait[], now: number) => { const r = due(all, now, 15000, 300000); return [r.go.length, r.next] }
@@ -31,8 +31,8 @@ test('交给 bot 的三种信：没装技能时不提技能；装了的，放不
   assert.ok((await b.ask('ai.set', { install: true }) as { ok: boolean }).ok); many(2); const two = await news(b, 2); assert.match(two.body, /条没写在这里，要看的话用 orca-dingtalk 技能查/); answer(b.dir, two, '好了'); await b.close()
 })
 test('刚装好是默认：不监听、不建文件夹、没有查询口；没选 bot 开不了；选了就八种全开', async () => {
-  const b = await pc({}, FAST, 'new'); assert.equal((await b.state()).mode, 'off'); assert.ok(!existsSync(inboxRoot())); assert.ok(!existsSync(path.join(b.root, 'ask.conf'))); assert.deepEqual(await b.set('dm', true), { ok: false, message: '要先选副驾驶或全自动' })
-  assert.deepEqual(await b.mode('copilot', ''), { ok: false, message: '请先选一个 bot' }); assert.equal((await b.mode('x')).ok, false); assert.equal((await b.mode('copilot')).ok, true); for (const e of (await b.state()).events) await b.is(e.id, 'on'); const s = await b.state(); assert.deepEqual([s.mode, s.modeBot, s.events.length], ['copilot', { id: 'b1', name: '小甲' }, 8]); await until('查询口开了', () => existsSync(path.join(b.root, 'ask.conf')))
+  const b = await pc({}, FAST, 'new'); assert.equal((await b.state()).mode, 'off'); assert.ok(!existsSync(inboxRoot())); assert.ok(!existsSync(path.join(b.root, 'ask.conf'))); assert.deepEqual(seen(await b.set('dm', true)), { ok: false, message: '要先选副驾驶或全自动' })
+  assert.deepEqual(seen(await b.mode('copilot', '')), { ok: false, message: '请先选一个 bot' }); assert.equal((await b.mode('x')).ok, false); assert.equal((await b.mode('copilot')).ok, true); for (const e of (await b.state()).events) await b.is(e.id, 'on'); const s = await b.state(); assert.deepEqual([s.mode, s.modeBot, s.events.length], ['copilot', { id: 'b1', name: '小甲' }, 8]); await until('查询口开了', () => existsSync(path.join(b.root, 'ask.conf')))
   await b.set('todo', false); await b.is('todo', 'off'); await b.mode('off'); await until('写着默认', async () => (await b.state()).mode === 'off'); assert.deepEqual(b.dws.live(), []); await until('查询口关了', () => !existsSync(path.join(b.root, 'ask.conf'))); await b.stop(); await b.start(); await quiet(500); assert.deepEqual(b.dws.live(), [])
   await b.mode('copilot'); await b.is('dm', 'on'); await b.is('video', 'on'); assert.equal((await b.row('todo')).status, 'off')
 })
@@ -54,6 +54,6 @@ test('审批、会议邀请停几秒就交，同一张单子连着来两条只�
 })
 test('从 0.2.0 升级：停下，记着开了哪几种，存下的都在，说一句要选 bot；选了照原来的开', async () => {
   const x = await openInbox(dirOf(), { name: '小测', org: '假公司' }, { say: () => {}, hideId: () => {} } as never); x.save(say('o2o_all', '以前存下的') as never); for (const [k, v] of [['on', 'msg,todo'], ['last.msg', String(Date.now() - 86400000)], ['ok.msg', '1'], ['ok.todo', '1'], ['done.msg', String(Date.now() - 86400000)]]) x.set(k!, v!); x.close()
-  const b = await pc({}, FAST, 'new'), s = await until('说一句', async () => { const y = await b.state(); return y.issues.length && y }); assert.deepEqual([s.mode, s.issues[0]!.msg, s.events.filter((e) => e.on).length], ['off', '监听要先选一个 bot', 0]); assert.deepEqual([b.dws.live(), b.sql('SELECT text FROM messages')], [[], [{ text: '以前存下的' }]]); assert.match(b.logs(), /上一版开着 私聊消息、群消息、待办/)
+  const b = await pc({}, FAST, 'new'), s = await until('说一句', async () => { const y = seen(await b.state()); return y.issues.length && y }); assert.deepEqual([s.mode, s.issues[0]!.msg, s.events.filter((e) => e.on).length], ['off', '监听要先选一个 bot', 0]); assert.deepEqual([b.dws.live(), b.sql('SELECT text FROM messages')], [[], [{ text: '以前存下的' }]]); assert.match(b.logs(), /上一版开着 私聊消息、群消息、待办/)
   await b.mode('copilot'); for (const k of ['dm', 'group', 'todo'] as const) await b.is(k, 'on'); assert.deepEqual([(await b.row('mail')).status, b.dws.live().length, b.dws.did('chat message').length], ['off', 1, 0]); await until('那一句没了', async () => (await b.state()).issues.every((i) => i.endAt)); await quiet(1500); assert.deepEqual(b.news(), [])
 })

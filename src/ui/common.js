@@ -1,4 +1,18 @@
 // 面板和本机网页共用的：拼网页、图标、时间的说法、复制、悬停提示。上半部分不碰页面，自动测试直接用。
+// 给人看的字都从 i18n 取（t 加上那一句的名字和参数），这里不写死哪一种语言。
+import { ago, clock, lang, langOf, lasted, localize, setLang, t, when } from './i18n/text.js'
+export { ago, clock, lang, langOf, lasted, localize, setLang, t, when }
+/** @typedef {import('./i18n/text.js').Key} Key */
+/** 界面看到的样子：后台给的每一处「哪一句加参数」都已经照现在的语言写成了字（localize 以后）。
+ * @typedef {import('../protocol').Shown<import('../protocol').State>} State
+ * @typedef {import('../protocol').Shown<import('../protocol').BotRow>} BotRow
+ * @typedef {import('../protocol').Shown<import('../protocol').Company>} Company
+ * @typedef {import('../protocol').Shown<import('../protocol').Connection>} Connection
+ * @typedef {import('../protocol').Shown<import('../protocol').Scan>} Scan
+ * @typedef {import('../protocol').Shown<import('../protocol').Reach>} Reach
+ * @typedef {import('../protocol').Shown<import('../protocol').FieldView>} FieldView
+ * @typedef {import('../protocol').Shown<import('../protocol').Done>} Done
+ * @typedef {import('../protocol').Shown<import('../protocol').Opened>} Opened */
 /** 已经是网页代码的一段，不用再转。 */
 class Raw {
   /** @param {string} s */
@@ -60,33 +74,25 @@ export const ICONS = {
   todo: raw('<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2.8" y="2.8" width="10.4" height="10.4" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 8.1l1.7 1.7 3.3-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
   video: raw('<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2.3" y="4.2" width="7.8" height="7.6" rx="1.6" stroke="currentColor" stroke-width="1.5"/><path d="M10.2 6.8l3.5-2v6.4l-3.5-2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'),
 }
-/** @param {number} t */
-export const clock = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
-/** 今天的只写几点；昨天写「昨天」；再早写日期。 @param {number} t @param {number} now */
-export function when(t, now = Date.now()) {
-  const day = (/** @type {number} */ x) => new Date(x).setHours(0, 0, 0, 0), d = Math.round((day(now) - day(t)) / 86400000)
-  return (d === 0 ? '今天 ' : d === 1 ? '昨天 ' : `${new Date(t).getMonth() + 1} 月 ${new Date(t).getDate()} 日 `) + clock(t)
-}
-/** @param {number} s */
-export function lasted(s) {
-  if (s < 60) return `${Math.max(0, Math.round(s))} 秒`
-  const m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24)
-  return m < 60 ? `${m} 分钟` : h < 24 ? `${h} 小时${m % 60 ? ` ${m % 60} 分` : ''}` : `${d} 天${h % 24 ? ` ${h % 24} 小时` : ''}`
-}
-/** @param {number} t @param {number} now */
-export const ago = (t, now = Date.now()) => (now - t < 60000 ? '刚刚' : now - t < 3600000 ? `${Math.floor((now - t) / 60000)} 分钟前` : when(t, now))
 /** 二维码还剩多久，几分几秒。 @param {number} until @param {number} now */
 export const left = (until, now = Date.now()) => { const s = Math.max(0, Math.round((until - now) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+/** 名字要现拼的那几句（八种事件、三种模式）：前半截写在调用的地方，自动检查照它找。 @param {string} head @param {string} id @param {Record<string, unknown>} [p] */
+export const tOf = (head, id, p) => t(/** @type {Key} */ (head + id), p)
+/** 一句话里有一段要带样子（加粗的名字）：那一段照网页代码放，别的字照常转义。 @param {Key} k @param {Record<string, unknown>} p */
+export function tHtml(k, p) {
+  const parts = /** @type {Raw[]} */ ([]), text = t(k, Object.fromEntries(Object.entries(p).map(([n, v]) => [n, v instanceof Raw ? `\u0001${parts.push(v) - 1}\u0001` : v])))
+  return raw(put(text).replace(/\u0001(\d+)\u0001/g, (_, i) => parts[Number(i)]?.s ?? ''))
+}
 /** 发给同事的一段话。只写名字：钉钉里按名字找得到，按编号找不到。 @param {string} name */
-export const forColleague = (name) => `在钉钉顶部搜索「${name}」，点开就能直接问它。要加到群里：群设置 → 机器人 → 添加机器人，选「${name}」。`
-/** 个人事件的八个开关，编号也是图标的名字。 */
-export const EVENTS = /** @type {const} */ ([
-  ['dm', '私聊消息', '同事发来的单聊消息'], ['group', '群消息', '所在群聊的新消息'], ['at', '@我的消息', '群里有人提到我'], ['mail', '邮件', '收到新钉钉邮件'], ['calendar', '日历', '日程邀请与变更'], ['stamp', '审批', '待审批与进度变化'], ['todo', '待办', '新指派与到期提醒'], ['video', '会议', '会议邀请与开始通知']])
-
-/** @import { State } from '../protocol' */
-/** 三种模式：编号、名字、什么时候用、面板里的短说明、网页里的说明、图标。 */
-export const MODES = /** @type {const} */ ([
-  ['off', '静默', '平时', '不监听，最省内存', '不监听、最省内存，需要时让 AI 去查。', 'modeOff'], ['copilot', '副驾驶', '工作时', '监听并提醒，不动手', '监听全部事件，只提醒你、不自己动手。', 'modeCopilot'], ['auto', '全自动', '假期', '代你判断、回复和办事', '监听全部事件，自己判断、代你回复办事。', 'modeAuto']])
+export const forColleague = (name) => t('ui.forColleague', { name })
+const EVENT_IDS = /** @type {const} */ (['dm', 'group', 'at', 'mail', 'calendar', 'stamp', 'todo', 'video'])
+/** 个人事件的八个开关：编号（也是图标的名字）、名字、说明。照现在的语言现写，所以要调用。 */
+export const EVENTS = () => EVENT_IDS.map((id) => /** @type {const} */ ([id, tOf('ui.event.name.', id), tOf('ui.event.desc.', id)]))
+const MODE_IDS = /** @type {const} */ ([['off', 'modeOff'], ['copilot', 'modeCopilot'], ['auto', 'modeAuto']])
+/** 一种模式叫什么。 @param {string} id */
+export const modeName = (id) => tOf('mode.', id)
+/** 三种模式：编号、名字、什么时候用、面板里的短说明、网页里的说明、图标。照现在的语言现写，所以要调用。 */
+export const MODES = () => MODE_IDS.map(([id, icon]) => /** @type {const} */ ([id, modeName(id), tOf('ui.mode.scene.', id), tOf('ui.mode.short.', id), tOf('ui.mode.long.', id), icon]))
 /** 个人事件现在怎样，面板和网页都照这个说。at：login 没登录，choose 升级来的还没选 bot，stop 该监听却停着，off 默认，copilot、auto 正常开着。
  * failed 是要人处理的有几项；none 是全自动开着却一项都没收着；auth 是现在不能发，只提醒；others 是能换过去的 bot；pick 是下拉框里该选中的那一个。 @param {State} s @param {string} picked */
 export function modeOf(s, picked = '') {
@@ -100,18 +106,24 @@ export const several = (s) => s.companies.length > 1
 /** 版本号，紧跟在插件名后面。没读到就写「v?」，不写猜的。 @param {string} v */
 export const versionOf = (v) => html`<span class="plugin-version tabular">v${v || '?'}</span>`
 /** 退出一家之前问的那一句。 @param {State} s @param {string} key */
-export const leaveAsk = (s, key) => { const c = s.companies.find((x) => x.key === key); return c && several(s) ? `退出「${c.org}」？本机 bot 将用不了这家公司的钉钉，${s.companies.filter((x) => x.key !== key).map((x) => x.org).join('、')}不受影响。` : '退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。' }
-/** 整台电脑是全自动，这一家还只提醒时，停在「只提醒」上看到的。 @param {import('../protocol').Company} c */
-export const quietTip = (c) => (c.why || '全自动还没算上这一家，点一下确认')
+export const leaveAsk = (s, key) => { const c = s.companies.find((x) => x.key === key); return c && several(s) ? t('ui.leave.one', { org: c.org, others: s.companies.filter((x) => x.key !== key).map((x) => x.org) }) : t('ui.leave.all') }
+/** 整台电脑是全自动，这一家还只提醒时，停在「只提醒」上看到的。 @param {Company} c */
+export const quietTip = (c) => (c.why || t('ui.quietTip'))
 /** 没装 AI 技能时，在开模式的地方说一句。 */
-export const NEED_SKILL = '要先装 AI 技能，bot 才会查聊天记录、建日程、写文档'
-/** 停着的那一句。 @param {ReturnType<typeof modeOf>} m */
-export const stopped = (m) => (m.none ? `有 ${m.bad} 项事件没开成，全自动已暂停` : m.auth ? `${m.halt?.why === 'auth' ? '钉钉要你先授权' : m.halt?.why === 'self' ? '还没认准哪些消息是你自己发的' : '公司的钉钉不让这样做'}，全自动已暂停` : `「${m.name}」${m.halt?.why === 'gone' ? '已被删除' : '已暂停'}，${m.mode === 'auto' ? '全自动已暂停' : m.halt?.why === 'gone' ? '监听已暂停' : '提醒已暂停'}`)
+export const needSkill = () => t('ui.needSkill')
+/** 停着的那一句，整句，不带句号。 @param {ReturnType<typeof modeOf>} m */
+export function stopped(m) {
+  const why = m.halt?.why, name = m.name
+  if (m.none) return t('ui.stopped.none', { n: m.bad })
+  if (m.auth) return why === 'auth' ? t('ui.stopped.auth') : why === 'self' ? t('ui.stopped.self') : t('ui.stopped.denied')
+  if (why === 'gone') return m.mode === 'auto' ? t('ui.stopped.goneAuto', { name }) : t('ui.stopped.goneCopilot', { name })
+  return m.mode === 'auto' ? t('ui.stopped.pausedAuto', { name }) : t('ui.stopped.pausedCopilot', { name })
+}
 
 // ---------- 下面的要在页面里用 ----------
 /** 只改有变化的地方：正在填的字、动画、鼠标停着的提示都不受影响。带 data-key 的按它对应。
  * @param {Element} box @param {{ toString(): string }} code */
-export function draw(box, code) { const t = document.createElement('template'); t.innerHTML = String(code); children(box, t.content) }
+export function draw(box, code) { const next = document.createElement('template'); next.innerHTML = String(code); children(box, next.content) }
 /** @param {Node} n */
 const keyOf = (n) => (n instanceof HTMLElement ? n.dataset.key ?? '' : '')
 /** @param {Element} old @param {Element | DocumentFragment} next */
@@ -132,23 +144,25 @@ function attributes(old, next) {
 }
 let toastTimer = 0
 /** @param {string} text */
-export function toast(text) { const t = document.getElementById('toast'); if (!t || !text) return; t.textContent = text; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = window.setTimeout(() => t.classList.remove('show'), 2600) }
+export function toast(text) { const box = document.getElementById('toast'); if (!box || !text) return; box.textContent = text; box.classList.add('show'); clearTimeout(toastTimer); toastTimer = window.setTimeout(() => box.classList.remove('show'), 2600) }
 /** 面板里不让用新的复制办法，所以用老办法：放进一个看不见的框，选中，复制。 @param {string} text @param {Element} btn */
 export function copy(text, btn) {
-  const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.className = 'copy-box'; document.body.append(t); t.select()
-  const ok = document.execCommand('copy'); t.remove(); if (btn instanceof HTMLElement) btn.focus({ preventScroll: true })
-  if (!ok) { console.error('没复制成：execCommand 返回 false'); toast('没复制成'); return }
-  const was = btn.innerHTML; btn.classList.add('copied'); btn.innerHTML = `${ICONS.check}<span>已复制</span>`; setTimeout(() => { btn.classList.remove('copied'); btn.innerHTML = was }, 1400)
+  const box = document.createElement('textarea'); box.value = text; box.setAttribute('readonly', ''); box.className = 'copy-box'; document.body.append(box); box.select()
+  const ok = document.execCommand('copy'); box.remove(); if (btn instanceof HTMLElement) btn.focus({ preventScroll: true })
+  if (!ok) { console.error('没复制成：execCommand 返回 false'); toast(t('ui.copyFailed')); return }
+  const was = btn.innerHTML; btn.classList.add('copied'); btn.innerHTML = String(html`${ICONS.check}<span>${t('ui.copied')}</span>`); setTimeout(() => { btn.classList.remove('copied'); btn.innerHTML = was }, 1400)
 }
+/** 页面自己的语言标记和标题，照现在的语言。换了语言再调一次。 @param {string} title */
+export function dress(title) { document.documentElement.lang = lang() === 'zh' ? 'zh-CN' : 'en'; document.title = title }
 /** 悬停或用键盘停到带 data-tip 的东西上，显示提示；一滚动或按 Esc 就收起。总在 box 里面，不会被切掉。先往上弹，上面不够高才翻到下面。 @param {HTMLElement} box */
 export function tips(box) {
   const tip = /** @type {HTMLElement} */ (document.getElementById('tooltip')); let on = /** @type {Element | null} */ (null)
   const hide = () => { on = null; tip.classList.remove('show') }
   const show = (/** @type {Event} */ e) => {
     const el = e.target instanceof Element ? e.target.closest('[data-tip]') : null; if (!el) { hide(); return } if (el === on) return
-    on = el; tip.textContent = el.getAttribute('data-tip'); tip.style.left = '0px'; tip.style.top = '0px'; tip.classList.add('show'); const b = box === document.body ? new DOMRect(0, 0, innerWidth, innerHeight) : box.getBoundingClientRect(), r = el.getBoundingClientRect(), t = tip.getBoundingClientRect()
-    const x = r.left - b.left + r.width / 2 - t.width / 2, room = r.top - b.top, above = room - t.height - 8, y = room < 44 || above < 8 ? r.bottom - b.top + 8 : above
-    tip.style.left = `${Math.max(8, Math.min(b.width - t.width - 8, x))}px`; tip.style.top = `${Math.max(8, Math.min(b.height - t.height - 8, y))}px`
+    on = el; tip.textContent = el.getAttribute('data-tip'); tip.style.left = '0px'; tip.style.top = '0px'; tip.classList.add('show'); const b = box === document.body ? new DOMRect(0, 0, innerWidth, innerHeight) : box.getBoundingClientRect(), r = el.getBoundingClientRect(), size = tip.getBoundingClientRect()
+    const x = r.left - b.left + r.width / 2 - size.width / 2, room = r.top - b.top, above = room - size.height - 8, y = room < 44 || above < 8 ? r.bottom - b.top + 8 : above
+    tip.style.left = `${Math.max(8, Math.min(b.width - size.width - 8, x))}px`; tip.style.top = `${Math.max(8, Math.min(b.height - size.height - 8, y))}px`
   }
   box.addEventListener('mouseover', show); box.addEventListener('focusin', show); box.addEventListener('focusout', hide); box.addEventListener('mouseleave', hide); box.addEventListener('click', hide)
   box.addEventListener('scroll', hide, true); document.addEventListener('scroll', hide); document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide() })

@@ -4,6 +4,11 @@ import http from 'node:http'
 import net, { type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { localize } from '../src/ui/i18n/text.js'
+// 界面语言：测试里固定中文，不跟这台电脑的系统语言走；要看英文的测试自己换，用完换回来
+process.env.LC_ALL = 'zh_CN.UTF-8'
+/** 后台给的情况，照中文写成字，和面板收到以后一样。 */
+export const seen = <T>(x: T) => localize(x, 'zh')
 // 测试里不许碰到这台电脑上真的 Orca：把能找到它的地方都去掉。没给假命令的，就该是「找不到」
 process.env.PATH = [path.dirname(process.execPath), ...(process.env.PATH ?? '').split(path.delimiter)].filter((d) => d && !(process.platform === 'linux' ? ['orca-ide'] : ['orca-ide', 'orca', 'orca.exe', 'orca.cmd']).some((n) => existsSync(path.join(d, n)))).join(path.delimiter)
 const made: string[] = []

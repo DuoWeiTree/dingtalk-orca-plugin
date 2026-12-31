@@ -3,6 +3,7 @@
 // 两样都没成就是没认准，不猜：这时按名字拦，全自动先不发。
 import { explain, type Log } from './log'
 import type { Inbox, Rec } from './store/inbox'
+import { forLog } from './text'
 const MINUTE = 60000, WAITS = [1, 5, 30]
 /** 一次最多反查几个，免得把钉钉的次数用光。 */
 const MOST = 5
@@ -20,7 +21,8 @@ export function createMe(o: {
   }
   /** 反查这个编号是谁。机器人和查不到的，钉钉照样说成功，只是没有员工号。 */
   async function mine(id: string, userId: string): Promise<boolean> {
-    log.hideId(id); const { x, line } = await o.ask(['contact', 'user', 'get-by-open-dingtalk-id', '--id', id, '-f', 'json']); if (x.success !== true) throw new Error(`${line}，没说成功`)
+    log.hideId(id); const { x, line } = await o.ask(['contact', 'user', 'get-by-open-dingtalk-id', '--id', id, '-f', 'json']); if (x.success !== true) throw new Error(forLog(`${line}，没说成功`))
+
     const got = typeof x.user_id === 'string' ? x.user_id : '', yes = got === userId; log.say(`反查一个编号是不是主人：${line}，${yes ? '是' : got ? '是别人' : '没有员工号，不是主人'}`); if (!yes) not.add(id); return yes
   }
   async function go(): Promise<boolean> {

@@ -7,10 +7,11 @@ import { userHome } from './home'
 import type { Trouble } from './issues'
 import { explain, type Log } from './log'
 import { writePrivate } from './store/files'
+import { forLog, zhOnly } from './text'
 export const SKILL = 'orca-dingtalk'
 const WIN = process.platform === 'win32', FILE = 'SKILL.md'
-/** 0.3.1 和以前复制出去的，只有一个 SKILL.md，靠里面这一句认。 */
-export const MARK = '<!-- 由钉钉插件放在这里，会自动换新，请不要改 -->'
+/** 0.3.1 和以前复制出去的，只有一个 SKILL.md，靠里面这一句认。旧版写下的记号，照原样认，不跟界面语言走。 */
+export const MARK = zhOnly('<!-- 由钉钉插件放在这里，会自动换新，请不要改 -->')
 /** 复制出去的那份里放的清单：编号用来认是不是自己放的，文件名用来定收走时删哪些。 */
 const LIST = '.orca-dingtalk-copy.json'
 const code = (e: unknown): string => (e as NodeJS.ErrnoException)?.code ?? ''
@@ -58,13 +59,14 @@ export function createSkill(o: { log: Pick<Log, 'say'>; /** 链接的办法，�
   const { log } = o, link = o.link ?? ((from, at) => symlinkSync(from, at, WIN ? 'junction' : 'dir')) // Windows 上用目录联接，不用管理员权限
   /** 这一次放出去的：位置 → 放的是什么。链接记指向哪里，复制的记编号。 */
   const out = new Map<string, Out>(), said = new Set<string>(), first = new Map<string, Stamps>(), plugin = new Map<string, string>(); let record = '', over = false, taken: string[] = [], bad: { path: string; why: string }[] = [], missing: string[] = []
+  /** what 只写进日志。 */
   const once = (what: string): void => { if (!said.has(what)) { said.add(what); log.say(what) } } // 每次检查都会来一遍，同一句只说一次
-  const notes = (): Record<string, string> => { try { return JSON.parse(readFileSync(record, 'utf8')) as Record<string, string> } catch (e) { if (code(e) !== 'ENOENT') once(`技能的记录读不出来：${record}，${explain(e)}`); return {} } }
+  const notes = (): Record<string, string> => { try { return JSON.parse(readFileSync(record, 'utf8')) as Record<string, string> } catch (e) { if (code(e) !== 'ENOENT') once(forLog(`技能的记录读不出来：${record}，${explain(e)}`)); return {} } }
   /** 记下在哪里放了什么。插件被强行结束后，下次靠它认出是自己放的。 */
   const save = (all: Record<string, string>): void => { if (Object.keys(all).length) writePrivate(record, JSON.stringify(all)); else rmSync(record, { force: true }) }
   /** 源文件在插件里的，那个插件的清单。更新时整个插件原地换掉，源文件跟着变，那不是有人改过。 */
-  const manifest = (src: string): string => { try { return readFileSync(path.join(src, '../../orca-plugin.json'), 'utf8') } catch (e) { if (code(e) !== 'ENOENT') once(`插件的清单读不出来：${src}，${explain(e)}`); return '' } }
-  const updated = (src: string): boolean => { const was = plugin.get(src); if (!was || manifest(src) === was) return false; once(`插件换过版本了，技能照样收：${src}`); return true }
+  const manifest = (src: string): string => { try { return readFileSync(path.join(src, '../../orca-plugin.json'), 'utf8') } catch (e) { if (code(e) !== 'ENOENT') once(forLog(`插件的清单读不出来：${src}，${explain(e)}`)); return '' } }
+  const updated = (src: string): boolean => { const was = plugin.get(src); if (!was || manifest(src) === was) return false; once(forLog(`插件换过版本了，技能照样收：${src}`)); return true }
   /** 收走一处。返回 false 是里面有别人的东西，留下了。 */
   function take(at: string, now: Found, was: Stamps | null): boolean {
     if (now.kind === 'link') {
@@ -77,7 +79,7 @@ export function createSkill(o: { log: Pick<Log, 'say'>; /** 链接的办法，�
   }
   function put(at: string, it: Item, all: Record<string, string>): boolean {
     const was = it.was ?? first.get(it.src)!
-    try { link(it.src, at); out.set(at, { what: it.src, was }); return true } catch (e) { if (code(e) === 'EEXIST') throw e; once(`技能链接不成，改成复制：${at}，${explain(e)}`) }
+    try { link(it.src, at); out.set(at, { what: it.src, was }); return true } catch (e) { if (code(e) === 'EEXIST') throw e; once(forLog(`技能链接不成，改成复制：${at}，${explain(e)}`)) }
     const id = `copy:${randomBytes(8).toString('hex')}`, files = Object.keys(was); all[at] = id; save(all); mkdirSync(at)
     try { writeFileSync(path.join(at, LIST), JSON.stringify({ id, files, sums: was })); for (const f of files) { mkdirSync(path.dirname(path.join(at, f)), { recursive: true }); copyFileSync(path.join(it.src, f), path.join(at, f)) } } catch (e) { takeCopy(at, files); throw e } // 只放了一半的不留
     out.set(at, { what: id, was }); return false
@@ -91,7 +93,7 @@ export function createSkill(o: { log: Pick<Log, 'say'>; /** 链接的办法，�
     settle(file: string, legacy: string, items: Item[]): void {
       if (over) return; record = file; taken = []; bad = []; missing = []
       const old = path.join(legacy, SKILL), known = notes(), want = new Map<string, Item>(), dirs = new Map(places().reverse().map((d) => [real(d), d])), spot = (at: string): string => path.join(real(path.dirname(at)), path.basename(at)) // 两处其实是同一个文件夹的，只放一次，用前面那个
-      for (const it of items) { if (!existsSync(path.join(it.src, FILE))) { missing.push(it.name); once(`没有技能的源文件，没有放：${it.src}`); continue } if (!it.was && !first.has(it.src)) first.set(it.src, stampsOf(it.src)); if (!plugin.has(it.src)) plugin.set(it.src, manifest(it.src)); for (const d of [...dirs.values()].reverse()) want.set(path.join(d, it.name), it) }
+      for (const it of items) { if (!existsSync(path.join(it.src, FILE))) { missing.push(it.name); once(forLog(`没有技能的源文件，没有放：${it.src}`)); continue } if (!it.was && !first.has(it.src)) first.set(it.src, stampsOf(it.src)); if (!plugin.has(it.src)) plugin.set(it.src, manifest(it.src)); for (const d of [...dirs.values()].reverse()) want.set(path.join(d, it.name), it) }
       const spots = new Set([...want.keys()].map(spot)), todo: string[] = [], gone: string[] = [], links: string[] = [], copies: string[] = [], fail = (at: string, e: unknown): void => { bad.push({ path: at, why: explain(e) }); log.say(`技能没弄好：${at}，${explain(e)}`) }
       for (const at of new Set([...want.keys(), ...Object.keys(known), ...places().map((d) => path.join(d, SKILL))])) try {
         const it = want.get(at), was = known[at], mine = out.get(at); if (!it && spots.has(spot(at))) { delete known[at]; out.delete(at); continue }
@@ -99,15 +101,15 @@ export function createSkill(o: { log: Pick<Log, 'say'>; /** 链接的办法，�
         if (it && ((now.kind === 'link' && same(now.to, it.src)) || (now.kind === 'copy' && now.id === mine?.what))) { const what = now.kind === 'link' ? it.src : now.id; known[at] = what; if (!mine) { out.set(at, { what, was: it.was ?? first.get(it.src) ?? null }); log.say(`技能本来就在：${at}`) } continue }
         if (now.kind === 'none') { delete known[at]; out.delete(at); if (it) todo.push(at); continue }
         const own = now.kind === 'link' ? same(now.to, old) || (!!was && same(now.to, was)) : now.kind === 'copy' ? now.id === was : now.kind === 'old' && path.basename(at) === SKILL
-        if (own && take(at, now, mine?.was ?? (now.kind === 'link' ? first.get(now.to) : undefined) ?? null)) { gone.push(at); if (it) todo.push(at) } else if (it) { taken.push(at); once(`${at} 已经有别的同名技能，不是插件放的，不动它${now.kind === 'link' ? `。它指向 ${now.to}` : ''}`) } else if (was && !own) log.say(`技能已经被换掉，不动它：${at}`)
+        if (own && take(at, now, mine?.was ?? (now.kind === 'link' ? first.get(now.to) : undefined) ?? null)) { gone.push(at); if (it) todo.push(at) } else if (it) { taken.push(at); once(forLog(`${at} 已经有别的同名技能，不是插件放的，不动它${now.kind === 'link' ? `。它指向 ${now.to}` : ''}`)) } else if (was && !own) log.say(`技能已经被换掉，不动它：${at}`)
         delete known[at]; out.delete(at)
       } catch (e) { fail(at, e) }
       for (const at of todo) known[at] = want.get(at)!.src
-      if (gone.length) tell('收走原来放的技能', gone)
+      if (gone.length) tell(forLog('收走原来放的技能'), gone)
       try { save(known) } catch (e) { fail(record, e); return } // 先记再放：放完没来得及记就断了的话，下次认不出来
       if (todo.length) said.clear()
       for (const at of todo) try { mkdirSync(path.dirname(at), { recursive: true }); (put(at, want.get(at)!, known) ? links : copies).push(at) } catch (e) { fail(at, e) }
-      if (links.length) tell('技能放好了，是链接', links); if (copies.length) tell('技能放好了，是复制的', copies)
+      if (links.length) tell(forLog('技能放好了，是链接'), links); if (copies.length) tell(forLog('技能放好了，是复制的'), copies)
       if (bad.length || taken.some((at) => path.basename(at) === SKILL)) return // 旧的源文件可能还有人指着
       try { const f = path.join(old, FILE); if (!existsSync(f) || !readFileSync(f, 'utf8').includes(MARK)) return; takeCopy(old, [FILE]); if (existsSync(legacy) && !readdirSync(legacy).length) rmdirSync(legacy); log.say(`旧版自己写的技能源文件删掉了：${f}`) } catch (e) { log.say(`旧版的技能源文件没删成：${old}，${explain(e)}`) }
     },
@@ -119,7 +121,7 @@ export function createSkill(o: { log: Pick<Log, 'say'>; /** 链接的办法，�
         if (now.kind === 'none') log.say(`技能已经不在了：${at}`); else if (!own) log.say(`技能已经被换掉，不动它：${at}`); else if (take(at, now, was)) gone.push(at)
         if ((own || now.kind === 'none') && known[at] === what) delete known[at]
       } catch (e) { log.say(`技能没收走：${at}，${explain(e)}`) }
-      out.clear(); if (gone.length) tell('技能收走了', gone); try { save(known) } catch (e) { log.say(`技能的记录没改成：${record}，${explain(e)}`) }
+      out.clear(); if (gone.length) tell(forLog('技能收走了'), gone); try { save(known) } catch (e) { log.say(`技能的记录没改成：${record}，${explain(e)}`) }
     },
     /** 现在怎样：放好了几处；哪几处有别的同名技能，没动；哪几处没弄成，为什么；哪几个少了源文件。 */
     now: () => ({ placed: [...out.keys()], taken, bad, missing })

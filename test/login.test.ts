@@ -3,16 +3,18 @@ import { createHash } from 'node:crypto'
 import { assert } from 'orca/testing'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Login, State } from '../src/protocol'
-import { COLLEAGUE } from '../src/orca/mail'
+import type { Login as RawLogin, Shown, State as RawState } from '../src/protocol'
+import { colleague } from '../src/orca/mail'
 import { oldDws, removeDws } from '../src/dws'
 import { readFailure, readList, readLink, readPage, readPlace, readWebFailure } from '../src/login'
 import { B, box, quiet, test, until } from './box'
 import { BACK, CODE, fakeDws, fakeMirror, idOf, ME, OTHER, PAGE, THREE, TWO, type Plan } from './dws'
-import { BROWSER, CLIENT, OPENED, answer, tmp } from './help'
+import { BROWSER, CLIENT, OPENED, answer, seen, tmp } from './help'
+/** 照中文写成字以后的样子，和界面收到的一样。 */
+type Login = Shown<RawLogin>; type State = Shown<RawState>
 const HOME = process.env.HOME!, PLACE = path.join(HOME, '.local/bin/dws')
 async function pc(plan: Plan = {}, options: object = {}, bindings: object[] = [], before?: (root: string) => void) {
-  const d = fakeDws(plan), b = await box({ bindings, options: { dwsCli: d.cli, ...options }, before })
+  const d = fakeDws(plan), raw = await box({ bindings, options: { dwsCli: d.cli, ...options }, before }), b = { ...raw, state: async (): Promise<State> => seen(await raw.state()), ask: async (n: string, i?: unknown) => seen(await raw.ask(n, i)) }
   const is = (what: string, ok: (l: Login, s: State) => unknown) => until<State | false>(what, async () => { const s = await b.state(); return ok(s.login, s) ? s : false })
   return { ...b, dws: d, is, at: (x: string) => is(`登录 ${x}`, (l) => l.step?.status === x), open: () => b.ask('panel.here') }
 }
@@ -98,7 +100,7 @@ test('删 dws：它自己放在旁边的文件一起删；内容和清单对不�
   const put = (lib: string, owner = 'dws.runtimepayload', name = 'lib.so'): string => { const d = tmp(); for (const [f, t] of Object.entries({ dws: 'x', 'lib.so': lib, 'skt.bin': 'cfg', '.dws-runtime.lock': '', 别的程序: 'y', '.dws-runtime-manifest.json': JSON.stringify({ owner, manifest: { library: name, library_sha256: sha('lib'), config: 'skt.bin', config_sha256: sha('cfg') } }) })) writeFileSync(path.join(d, f), t); return d }
   const left = (d: string): string[] => { assert.equal(removeDws(path.join(d, 'dws'), log), ''); return readdirSync(d).sort() }
   assert.deepEqual(left(put('lib')), ['别的程序']); assert.deepEqual(left(put('改过了')), ['lib.so', '别的程序']); assert.match(said.join('\n'), /旁边的 lib\.so、skt\.bin[\s\S]*对不上，不动它/)
-  assert.equal(left(put('lib', '别人')).length, 5); assert.ok(left(put('lib', undefined, '../lib.so')).includes('lib.so')); assert.match(removeDws(path.join(tmp(), 'dws'), log), /ENOENT/)
+  assert.equal(left(put('lib', '别人')).length, 5); assert.ok(left(put('lib', undefined, '../lib.so')).includes('lib.so')); assert.match(seen(removeDws(path.join(tmp(), 'dws'), log)), /ENOENT/)
 })
 test('电脑上本来就有 dws：直接用，不问也不下载；旧版放的那份，日志里位置、大小、时间都对得上才提，点了才删；对不上的不提', async () => {
   const d = fakeDws(), logs = (size: number, at = Date.now()): string => { const dir = tmp(), t = new Date(at).toISOString(); writeFileSync(path.join(dir, `${t.slice(0, 10)}.log`), `${t} 取出登录工具成功：从 dws.tar.gz（9 字节）里取出 dws，${size} 字节，1ms\n${t} 登录工具装好了：${PLACE}，版本 1.0.70，一共 9ms\n`); return dir }, n = Buffer.byteLength(d.code), said: string[] = [], log = { say: (s: string) => said.push(s) } as never
@@ -124,13 +126,13 @@ const EVERY = { access: { list: [{ staffId: 'staff-000222', name: '乙' }] } }, 
 test('还没认出主人时，谁来说话都按同事对待，带着那段提醒；群里、私聊都一样', async () => {
   const b = await pc({ in: [ME] }, {}, [B('x1', CLIENT, 'b1', { owner: null, ...EVERY })]); await b.is('认出来', (l) => l.who); let n = 0
   for (const x of [{ senderCorpId: ME.corp_id, senderStaffId: HELPER }, { senderCorpId: 'corp-else', senderStaffId: ME.user_id }, { senderStaffId: ME.user_id }, { senderCorpId: ME.corp_id, senderStaffId: ME.user_id, conversationType: '2', isInAtList: true }]) {
-    b.push('帮我看看。', { ...x, conversationId: `c${++n}` }); const s = await b.letter(n); assert.ok(/不是主人/.test(s.body) && s.body.includes(COLLEAGUE) && !s.body.includes('是主人本人'), s.body)
+    b.push('帮我看看。', { ...x, conversationId: `c${++n}` }); const s = await b.letter(n); assert.ok(/不是主人/.test(s.body) && s.body.includes(colleague()) && !s.body.includes('是主人本人'), s.body)
   } assert.equal(b.config().bindings[0].owner, null); clean(b)
 })
 test('以前扫码记下的主人，核对一次：是同一家公司的别人就按同事对待；用这台电脑的人来说话就认作主人；名单不动；以后不再变', async () => {
-  const b = await pc({ in: [ME] }, {}, [B('x1', CLIENT, 'b1', { owner: LEGACY, ...EVERY })]), one = () => b.config().bindings[0]; await b.is('认出来', (l) => l.who); b.push('是我扫的码。', { senderCorpId: ME.corp_id, senderStaffId: HELPER }); const s = await b.letter(); assert.ok(s.body.includes(COLLEAGUE), s.body); await until('不当主人了', () => !one().owner); assert.match(b.logs(), /原来记的主人不是用这台电脑的人/)
+  const b = await pc({ in: [ME] }, {}, [B('x1', CLIENT, 'b1', { owner: LEGACY, ...EVERY })]), one = () => b.config().bindings[0]; await b.is('认出来', (l) => l.who); b.push('是我扫的码。', { senderCorpId: ME.corp_id, senderStaffId: HELPER }); const s = await b.letter(); assert.ok(s.body.includes(colleague()), s.body); await until('不当主人了', () => !one().owner); assert.match(b.logs(), /原来记的主人不是用这台电脑的人/)
   b.push('现在是我。', { ...SAY, conversationId: 'c2' }); const t = await b.letter(2); assert.match(t.body, /是主人本人/); await until('记下', () => one().owner?.sure); assert.deepEqual([one().owner.staffId, one().access], [ME.user_id, EVERY.access])
-  b.dws.set({ in: [{ ...ME, user_id: HELPER }] }); b.push('我登录了一下。', { senderCorpId: ME.corp_id, senderStaffId: HELPER, conversationId: 'c3' }); assert.ok((await b.letter(3)).body.includes(COLLEAGUE)); assert.equal(one().owner.staffId, ME.user_id); clean(b)
+  b.dws.set({ in: [{ ...ME, user_id: HELPER }] }); b.push('我登录了一下。', { senderCorpId: ME.corp_id, senderStaffId: HELPER, conversationId: 'c3' }); assert.ok((await b.letter(3)).body.includes(colleague())); assert.equal(one().owner.staffId, ME.user_id); clean(b)
 })
 test('以前记下的主人：换成真正的主人；本来就对的只记一笔；公司不一样、没登录的分不出，先不动', async () => {
   const a = await pc({ in: [ME] }, {}, [B('x1', CLIENT, 'b1', { owner: LEGACY })]); await a.is('认出来', (l) => l.who); a.push('是我。', SAY); assert.match((await a.letter()).body, /是主人本人/); await until('换了', () => a.config().bindings[0].owner.staffId === ME.user_id); assert.match(a.logs(), /换掉原来记的那个人/); await a.close()

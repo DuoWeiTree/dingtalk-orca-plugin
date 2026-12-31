@@ -5,6 +5,7 @@ import path from 'node:path'
 import { runStream, type Live } from '../src/dingtalk/stream'
 import { createLog } from '../src/log'
 import { beginRun, whyStarted } from '../src/runs'
+import { inZh } from '../src/text'
 import { box, quiet, test, until } from './box'
 import { answer, BOTS, CLIENT, fakeDing, fakeOrca, SECRET, tmp } from './help'
 const PROBE = { idleMs: 200, waitMs: 200 }
@@ -14,7 +15,7 @@ async function stream(d: Awaited<ReturnType<typeof fakeDing>>, probe = PROBE) {
 }
 plain('假死：不回应探测就当断线，马上重连；断的时间从最后一次有动静算起；一直有回应就不动它', async () => {
   const d = await fakeDing(), s = await stream(d); await until('回应了', () => /会回应主动探测/.test(s.log())); await quiet(1500); assert.equal(d.connects, 1); assert.ok(d.pinged >= 3); assert.ok(!/断了/.test(s.log()))
-  d.pongs = false; const t0 = Date.now(); await until('发现断了', () => s.states.find((x) => x.state === 'down')); assert.ok(Date.now() - t0 < 3000); assert.match(s.log(), /再问一次[\s\S]*主动问了 2 次都没有回应/); const down = s.states.find((x) => x.state === 'down')!; assert.equal(down.why, '钉钉没有回应'); assert.ok(down.since <= t0 + 300); d.pongs = true; await until('重连', () => d.connects >= 2 && s.states.at(-1)!.state === 'on'); await s.end()
+  d.pongs = false; const t0 = Date.now(); await until('发现断了', () => s.states.find((x) => x.state === 'down')); assert.ok(Date.now() - t0 < 3000); assert.match(s.log(), /再问一次[\s\S]*主动问了 2 次都没有回应/); const down = s.states.find((x) => x.state === 'down')!; assert.equal(inZh(down.why), '钉钉没有回应'); assert.ok(down.since <= t0 + 300); d.pongs = true; await until('重连', () => d.connects >= 2 && s.states.at(-1)!.state === 'on'); await s.end()
 })
 plain('对方从来不回应探测：不误当断线，退回老办法，只说一次', async () => {
   const d = await fakeDing(); d.pongs = false; const s = await stream(d); await quiet(1800); assert.equal(d.connects, 1); assert.equal(s.log().split('改用「三分钟没动静算断」').length, 2); d.frame({ type: 'SYSTEM', headers: { topic: 'ping', messageId: 'p1' }, data: '{}' }); await until('确认', () => d.acks.includes('p1')); await s.end()

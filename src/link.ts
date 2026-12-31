@@ -12,8 +12,8 @@ import { sendReply } from './dingtalk/reply'
 import { sendFile } from './dingtalk/send'
 import { runStream, type Live, type Raw } from './dingtalk/stream'
 import { LIMIT_MINUTES, type Options } from './fields'
-import { createTurns, FALLBACK, type Ask, type TurnsState } from './filter/turns'
-import { explain, type Log } from './log'
+import { createTurns, fallback, type Ask, type TurnsState } from './filter/turns'
+import { explain, shownError, type Log } from './log'
 import type { Match } from './login'
 import { botFolder } from './orca/bots'
 import { chatGone, createDesk, isPaused } from './orca/desk'
@@ -21,6 +21,7 @@ import { bodyOf, stripClosing, subjectOf, type Part } from './orca/mail'
 import { FILES_AT_ONCE, newTag, pickFile, takeFiles } from './outbox'
 import { writePrivate } from './store/files'
 import { createHistory, type Quote } from './store/history'
+import { forLog, inZh, m, t, type Key, type Text } from './text'
 
 /** 收下的一条消息里，交给 bot 时要用的部分。 */
 type Kept = { name: string; staffId: string; group: boolean; groupName: string; text: string; attach: Attach[]; robotCode: string; quote: Quote | null; quoteAttach: Attach | null }
@@ -28,8 +29,8 @@ type Kept = { name: string; staffId: string; group: boolean; groupName: string; 
 type Job = { ask: Ask; step: 'queued' | 'sending' | 'waiting' | 'answered'; requestId: string; at: number; replying: number }
 export type Stranger = { staffId: string; name: string; at: number }
 type Saved = { turns: TurnsState; inbox: [string, Kept][]; jobs: Job[]; chats: [string, string][]; took: string[]; desk: string; lastAt: number; downs: { from: number; to: number }[]; strangers: Stranger[]; fileTag: string; robotCode: string }
-/** 给面板看的情况。trouble 是最近一次没做成的事。 */
-export type LinkStatus = { live: Live; lastAt: number; downs: { from: number; to: number }[]; downSince: number; waiting: number; waitingSince: number; trouble: { text: string; at: number } | null; code: { code: string; until: number } | null; strangers: Stranger[]; /** 钉钉说的「机器人 ID」，收到过消息才知道。 */ robotCode: string }
+/** 给面板看的情况。trouble 是最近一次没做成的事，text 是「哪一句」，界面照现在的语言写。 */
+export type LinkStatus = { live: Live; lastAt: number; downs: { from: number; to: number }[]; downSince: number; waiting: number; waitingSince: number; trouble: { text: Text; at: number } | null; code: { code: string; until: number } | null; strangers: Stranger[]; /** 钉钉说的「机器人 ID」，收到过消息才知道。 */ robotCode: string }
 type Hooks = Record<string, { webhook: string; expires: number }>
 export type LinkOptions = {
   binding: Binding; clientSecret: string; dir: string; options: Options; botName: string; log: Log
@@ -50,10 +51,10 @@ export type LinkOptions = {
   settleMs?: number
 }
 const DAY = 86400000, MINUTE = 60000, PAUSED_EVERY = 10 * MINUTE
-const SORRY = '抱歉，刚才那句没处理成，请再发一次。', UNSURE = '刚才那句可能没处理成。过几分钟还没有回答的话，请再发一次。', PAUSED = '我现在暂停着，这句没有处理。暂停期间发来的都不会处理，等我恢复了请再发一次。', HALF = '刚才的回答可能没发全。没看到的话，请再问一次。', TOO_MANY = '消息有点多，先歇一会儿。这一句没有处理，请过几分钟再发。'
-/** 还没有主人时，私聊来的多半就是主人本人，说「不在服务范围内」会让人以为坏了。「要认主人」是面板上那一行写的字。 */
+/** 自动发到钉钉的是哪一种话。最近问题里要说「哪一句没发回去」，日志里也写。字在文字表里（link.what.*）。 */
+type What = 'answer' | 'bound' | 'fixed' | 'wait' | 'again' | 'failed' | 'paused' | 'files' | 'half'
 /** 消息编号很长，日志里只写尾巴。 */
-const tail = (id: string): string => `消息 …${id.slice(-6)}`
+const tail = (id: string): string => forLog(`消息 …${id.slice(-6)}`)
 const wait = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms) })
 export type Link = ReturnType<typeof createLink>
 
@@ -68,9 +69,15 @@ export function createLink(o: LinkOptions) {
   const api = createApi({ apiBase: options.apiBase, clientId: b.robot!.clientId, clientSecret: o.clientSecret, log })
   const media = createMedia({ api, clientId: b.robot!.clientId, dir: path.join(o.dir, 'files'), maxBytes: () => options.maxFileMB * 1048576, log })
   const names = (): string[] => [b.robot?.name, botName].filter((x): x is string => !!x)
-  const turns = createTurns({ quietMs: options.quietSeconds * 1000, holdMs: options.holdSeconds * 1000, names: names() }, (s) => log.say(s), (m, why) => log.say(`不处理一条消息：${why}（${m.senderName}，${m.text.length} 字）`))
+  const turns = createTurns({ quietMs: options.quietSeconds * 1000, holdMs: options.holdSeconds * 1000, names: names() }, (s) => log.say(s), (x, why) => log.say(`不处理一条消息：${why}（${x.senderName}，${x.text.length} 字）`))
   const orca = createDesk({ log, cli: () => options.orcaCli, bot: () => ({ id: b.bot!.id, name: botName }) })
-  const wrong = (text: string): void => { log.say(`没做成：${text}`); trouble = { text: log.mask(text).slice(0, 200), at: Date.now() }; fileTrouble = false; o.onChange() }
+  /** 别处来的字放进给面板的那一句以前：打码、截短。 */
+  const short = (s: string): string => log.mask(s).slice(0, 200)
+  /** 没做成的事：日志里写中文，面板上照界面语言说。出错的细节（别处来的字）先打码、截短，再放进给面板的那一句。 */
+  const wrong = (k: Key, p: Record<string, unknown> = {}): void => {
+    log.say(`没做成：${inZh(m(k, p))}`)
+    trouble = { text: m(k, Object.fromEntries(Object.entries(p).map(([n, v]) => [n, typeof v === 'string' ? short(v) : v]))), at: Date.now() }; fileTrouble = false; o.onChange()
+  }
   /** 后来又做成了，上次没做成的就算过去了。文件的事要等文件发成才算。 */
   const well = (sentFile: boolean): void => { if (trouble && (sentFile || !fileTrouble)) trouble = null }
 
@@ -78,7 +85,7 @@ export function createLink(o: LinkOptions) {
     if (dead) return
     const need = new Set([...turns.ids(), ...jobs.flatMap((j) => j.ask.open)]); for (const id of inbox.keys()) if (!need.has(id)) { inbox.delete(id); files.delete(id) }
     const s: Saved = { turns: turns.save(), inbox: [...inbox], jobs, chats: [...chats].slice(-500), took: [...took].slice(-500), desk, lastAt, downs, strangers, fileTag, robotCode }
-    try { writePrivate(file, JSON.stringify(s)) } catch (e) { wrong(`进度存不下来，插件重启后可能接不上：${explain(e)}`) }
+    try { writePrivate(file, JSON.stringify(s)) } catch (e) { wrong('link.wrong.save', { why: shownError(e, short) }) }
   }
   function load(): void {
     if (!existsSync(file)) return
@@ -99,91 +106,93 @@ export function createLink(o: LinkOptions) {
   // ---------- 排队：同一个会话里按先后来，不同会话互不等 ----------
   const lanes = new Map<string, Promise<void>>()
   function lane(key: string, job: () => Promise<void>): void {
-    const p = (lanes.get(key) ?? Promise.resolve()).then(job).catch((e: unknown) => { log.say(`${(e as Error).stack ?? ''}`); wrong(`处理消息时出错：${explain(e)}`) }).finally(() => { if (lanes.get(key) === p) lanes.delete(key) }); lanes.set(key, p)
+    const p = (lanes.get(key) ?? Promise.resolve()).then(job).catch((e: unknown) => { log.say(`${(e as Error).stack ?? ''}`); wrong('link.wrong.handle', { why: explain(e) }) }).finally(() => { if (lanes.get(key) === p) lanes.delete(key) }); lanes.set(key, p)
   }
   type To = { conv: string; group: boolean; staffId: string }
   /** 发回钉钉。没发成就记下来，绝不悄悄丢掉。 */
-  async function reply(to: To, text: string, what = '回答', no = ''): Promise<boolean> {
-    const h = hooks[to.conv], t0 = Date.now()
-    if (!h) { wrong(`${what}没发回钉钉：没有回复地址（插件重启过，或钉钉没给）`); return false }
+  async function reply(to: To, text: string, what: What = 'answer', no = ''): Promise<boolean> {
+    const h = hooks[to.conv], t0 = Date.now(), w = m(('link.what.' + what) as Key)
+    if (!h) { wrong('link.wrong.noHook', { what: w }); return false }
     o.saying(text); const s = await sendReply({ ...h, atStaffId: to.group ? to.staffId : '' }, text, options.apiBase, log, (part, sent) => history.add({ dir: 'out', conv: to.conv, text: part, at: sent.at, start: sent.start, ...(sent.key && { key: sent.key }), ...(sent.id && { id: sent.id }) }))
-    if (!s.ok) { if (no) log.say(`${no}没发成`); wrong(`${what}没发回钉钉：${s.why}${s.unsure ? '。对方可能其实收到了，所以没有重发' : ''}`); return false }
-    log.say(`${no}${what}发回钉钉了：${text.length} 字，${Date.now() - t0}ms`); return true
+    if (!s.ok) { if (no) log.say(`${no}没发成`); wrong(s.unsure ? 'link.wrong.notSentUnsure' : 'link.wrong.notSent', { what: w, why: s.why }); return false }
+    log.say(`${no}${inZh(w)}发回钉钉了：${text.length} 字，${Date.now() - t0}ms`); return true
   }
   /** 把 bot 要发的文件逐个检查、上传、发出去。返回没发成的，一句一个，要照实告诉对方。 */
   async function deliver(j: Job, to: To, asked: string[]): Promise<string[]> {
-    const a = no(j.ask), k = inbox.get(j.ask.open.at(-1) ?? ''), who = `${j.ask.senderName}（${isOwner(b, to.staffId) ? '主人' : mayGetFiles(b, to.staffId) ? '名单里的人' : '不能收文件的人'}）`, where = to.group ? '群里' : '单聊', bad: string[] = []
-    /** 钉钉或 Orca 那头出的错，面板上也要说；bot 要发不该发的，记日志、告诉对方就够了。 */
-    const miss = (file: string, name: string, why: string, detail: string): void => { log.say(`${a}文件没发成：${who}要的，${file}，${where}，${detail}`); bad.push(`「${name}」没发成：${why}。`) }
-    if (!mayGetFiles(b, to.staffId)) { for (const f of asked) miss(f, path.basename(f), '您现在只能收到文字，要文件请找主人', '按设置不发给这个人'); return bad }
+    const a = no(j.ask), k = inbox.get(j.ask.open.at(-1) ?? ''), who = forLog(`${j.ask.senderName}（${isOwner(b, to.staffId) ? '主人' : mayGetFiles(b, to.staffId) ? '名单里的人' : '不能收文件的人'}）`), where = forLog(to.group ? '群里' : '单聊'), bad: string[] = []
+    /** 钉钉或 Orca 那头出的错，面板上也要说；bot 要发不该发的，记日志、告诉对方就够了。why 是告诉对方的原因，照现在的语言写；detail 只进日志。 */
+    const miss = (file: string, name: string, why: Text, detail: string): void => { log.say(`${a}文件没发成：${who}要的，${file}，${where}，${detail}`); bad.push(t('link.file.missed', { name, why })) }
+    if (!mayGetFiles(b, to.staffId)) { for (const f of asked) miss(f, path.basename(f), m('link.file.textOnly'), forLog('按设置不发给这个人')); return bad }
     const home = await botFolder(options.orcaCli, { id: b.bot!.id, name: botName }, log)
-    if (!home.ok) { for (const f of asked) miss(f, path.basename(f), '这会儿查不到文件在哪', home.why); wrong(`文件没发成：查不到 bot 自己的文件夹（${home.why}）`); fileTrouble = true; return bad }
+    if (!home.ok) { for (const f of asked) miss(f, path.basename(f), m('link.file.noFolder'), inZh(home.why)); wrong('link.wrong.noFolder', { why: home.why }); fileTrouble = true; return bad }
     for (const [i, f] of asked.entries()) {
-      const t0 = Date.now(); if (i >= FILES_AT_ONCE) { miss(f, path.basename(f), `一次最多发 ${FILES_AT_ONCE} 个`, '超过一次能发的个数'); continue }
+      const t0 = Date.now(); if (i >= FILES_AT_ONCE) { miss(f, path.basename(f), m('link.file.tooMany', { n: FILES_AT_ONCE }), forLog('超过一次能发的个数')); continue }
       let size = '', rel = f, name = path.basename(f)
       try {
-        const p = await pickFile(home.dir, f); rel = p.rel || f; name = p.name; if (!p.ok) { miss(rel, name, p.why, `没有交给钉钉：${p.why}`); continue }
-        size = `${p.data.length} 字节`; const key = await sendFile({ api, uploadBase: options.scanBase, clientId: b.robot!.clientId, log }, { ...to, robotCode: k?.robotCode ?? '' }, p)
-        history.add({ dir: 'out', conv: to.conv, text: `[${p.image ? '图片' : '文件'}：${name}]`, at: Date.now(), start: t0, ...(key && { key }), files: [{ label: `文件「${name}」`, file: path.join(home.dir, rel) }] })
+        const p = await pickFile(home.dir, f); rel = p.rel || f; name = p.name; if (!p.ok) { miss(rel, name, p.why, forLog(`没有交给钉钉：${inZh(p.why)}`)); continue }
+        size = forLog(`${p.data.length} 字节`); const key = await sendFile({ api, uploadBase: options.scanBase, clientId: b.robot!.clientId, log }, { ...to, robotCode: k?.robotCode ?? '' }, p)
+        history.add({ dir: 'out', conv: to.conv, text: t(p.image ? 'dt.msg.imageNamed' : 'dt.msg.file', { name }), at: Date.now(), start: t0, ...(key && { key }), files: [{ label: m('dt.label.file', { name }), file: path.join(home.dir, rel) }] })
         log.say(`${a}文件发成了：${who}要的，${rel}，${size}，发到${where}，${Date.now() - t0}ms`)
       } catch (e) {
-        const x = e instanceof ApiError ? e : new ApiError('', '插件自己出错了', {}, e), sort = x.more.sort ?? 'other', need = missing(x.more.said ?? '')
-        miss(rel, name, sort === 'norights' ? '这个机器人还没有发文件的权限，要请主人处理' : sort === 'unsure' ? `没收到钉钉的回执（${x.short}）。您可能其实收到了，所以没有重发` : x.short.replace(/[。.]$/, ''), `${size && size + '，'}${Date.now() - t0}ms，原因分类：${SORTS[sort]}，错误码 ${x.more.code ?? '没有'}，钉钉说：${x.more.said || x.short}；${explain(e)}`)
-        wrong(sort === 'norights' ? `文件没发成：没有权限。请到钉钉开发者后台，打开这个机器人的应用，在「权限管理」里开通${need ? `「${need}」` : '发送机器人消息的权限'}。错误码 ${x.more.code ?? '没有'}` : `文件没发成（${SORTS[sort]}）：${x.short}${x.more.code ? `，错误码 ${x.more.code}` : ''}`); fileTrouble = true
+        const x = e instanceof ApiError ? e : new ApiError('', m('link.file.own'), {}, e), sort = x.more.sort ?? 'other', need = missing(x.more.said ?? ''), short: Text = typeof x.short === 'string' ? x.short.replace(/[。.]$/, '') : x.short
+        miss(rel, name, sort === 'norights' ? m('link.file.noRights') : sort === 'unsure' ? m('link.file.unsure', { why: x.short }) : short, forLog(`${size && size + '，'}${Date.now() - t0}ms，原因分类：${SORTS[sort]}，错误码 ${x.more.code ?? '没有'}，钉钉说：${x.more.said || inZh(x.short)}；${explain(e)}`))
+        if (sort === 'norights') wrong('link.wrong.fileRights', { need: need ? m('link.wrong.fileRights.named', { name: log.mask(need) }) : m('link.wrong.fileRights.any'), code: x.more.code ?? m('link.none') })
+        else wrong(x.more.code ? 'link.wrong.fileCode' : 'link.wrong.file', { sort: m(('link.sort.' + sort) as Key), why: x.short, code: x.more.code })
+        fileTrouble = true
       }
     }
     return bad
   }
-  const say = (to: To, text: string, what: string): void => lane(`out:${to.conv}`, async () => { await reply(to, text, what) })
+  const say = (to: To, text: string, what: What): void => lane(`out:${to.conv}`, async () => { await reply(to, text, what) })
 
   // ---------- 收 ----------
   function onMessage(d: Raw): void {
-    const m = readMessage(d); if (typeof m === 'string') { log.say(`收到一条认不出的消息：${m}，类型 ${String(d.msgtype)}`); return }
-    log.hideId(m.sender.staffId); log.hideId(m.sender.key); lastAt = Date.now(); if (m.robotCode && m.robotCode !== robotCode) { robotCode = m.robotCode; log.hideId(robotCode); save() }
-    const to: To = { conv: m.conversationId, group: m.isGroup, staffId: m.sender.staffId }
-    log.say(`收到${tail(m.id)}，${m.isGroup ? '群里' : '单聊'}消息：${m.sender.name}（${!b.owner ? '还没认出主人' : isOwner(b, m.sender.staffId) ? '主人' : inList(b, m.sender.staffId) ? '名单里的人' : '别人'}），类型 ${String(d.msgtype)}，${m.text.length} 字，附件 ${m.attach.length}，${m.quote ? '有引用，' : ''}路上 ${Date.now() - m.at}ms`)
-    if (turns.seen(m.id)) { log.say(`${tail(m.id)}收过了，不再处理`); return }
-    const ask = !m.isGroup && !b.owner?.sure
-    if (b.owner && !asking && !ask) { take(m, to); return }
-    if (!b.owner && isCode(m, to)) return
-    asking++; asked = asked.then(async () => { if (ask && !b.owner?.sure) await recognize(m) }).catch((e: unknown) => { log.say(`认主人时出错：${explain(e)}`) }).then(() => { asking--; if (halted) log.say(`${tail(m.id)}还没处理就停下了`); else take(m, to) }) // 查的时候又来的话排在后面，次序不乱
+    const msg = readMessage(d); if (typeof msg === 'string') { log.say(`收到一条认不出的消息：${msg}，类型 ${String(d.msgtype)}`); return }
+    log.hideId(msg.sender.staffId); log.hideId(msg.sender.key); lastAt = Date.now(); if (msg.robotCode && msg.robotCode !== robotCode) { robotCode = msg.robotCode; log.hideId(robotCode); save() }
+    const to: To = { conv: msg.conversationId, group: msg.isGroup, staffId: msg.sender.staffId }
+    log.say(`收到${tail(msg.id)}，${msg.isGroup ? '群里' : '单聊'}消息：${msg.sender.name}（${!b.owner ? '还没认出主人' : isOwner(b, msg.sender.staffId) ? '主人' : inList(b, msg.sender.staffId) ? '名单里的人' : '别人'}），类型 ${String(d.msgtype)}，${msg.text.length} 字，附件 ${msg.attach.length}，${msg.quote ? '有引用，' : ''}路上 ${Date.now() - msg.at}ms`)
+    if (turns.seen(msg.id)) { log.say(`${tail(msg.id)}收过了，不再处理`); return }
+    const ask = !msg.isGroup && !b.owner?.sure
+    if (b.owner && !asking && !ask) { take(msg, to); return }
+    if (!b.owner && isCode(msg, to)) return
+    asking++; asked = asked.then(async () => { if (ask && !b.owner?.sure) await recognize(msg) }).catch((e: unknown) => { log.say(`认主人时出错：${explain(e)}`) }).then(() => { asking--; if (halted) log.say(`${tail(msg.id)}还没处理就停下了`); else take(msg, to) }) // 查的时候又来的话排在后面，次序不乱
   }
   let asking = 0, asked: Promise<void> = Promise.resolve()
   let vague = ''
   /** 主人还没核对过：拿私聊的人和这台电脑的钉钉登录对。对上了就是主人，以后不再对；原来记的主人是同一家公司的别人，就不再当主人；分不出的，原来怎样还怎样。 */
-  async function recognize(m: Incoming): Promise<void> {
-    log.hideId(m.sender.corpId); const was = b.owner?.staffId ?? '', known = !!was && was === m.sender.staffId, r = await o.whois(m.sender.corpId, m.sender.staffId, known); if (halted || b.owner?.sure || (b.owner?.staffId ?? '') !== was) return
+  async function recognize(msg: Incoming): Promise<void> {
+    log.hideId(msg.sender.corpId); const was = b.owner?.staffId ?? '', known = !!was && was === msg.sender.staffId, r = await o.whois(msg.sender.corpId, msg.sender.staffId, known), why = inZh(r.why); if (halted || b.owner?.sure || (b.owner?.staffId ?? '') !== was) return
     if (r.is === 'me') {
-      binder.cancel(); code = null; b = { ...b, owner: { staffId: m.sender.staffId, name: m.sender.name || '没有名字', boundAt: new Date().toISOString(), sure: true } }; log.say(`${r.why}，${known ? '原来记的主人没错' : was ? '认出主人，换掉原来记的那个人' : '认出主人'}`); o.onOwner(b.owner, was)
-    } else if (known && r.is === 'other') { b = { ...b, owner: null }; log.say(`原来记的主人不是用这台电脑的人（${r.why}），不再当主人，按同事对待`); o.onOwner(null, was) }
-    else if (!was) log.say(`${r.why}，不当主人`)
-    else if (known && vague !== r.why) { vague = r.why; log.say(`原来记的主人，这次核对不了（${r.why}），先照旧`) }
+      binder.cancel(); code = null; b = { ...b, owner: { staffId: msg.sender.staffId, name: msg.sender.name || t('dt.noName'), boundAt: new Date().toISOString(), sure: true } }; log.say(`${why}，${known ? '原来记的主人没错' : was ? '认出主人，换掉原来记的那个人' : '认出主人'}`); o.onOwner(b.owner, was)
+    } else if (known && r.is === 'other') { b = { ...b, owner: null }; log.say(`原来记的主人不是用这台电脑的人（${why}），不再当主人，按同事对待`); o.onOwner(null, was) }
+    else if (!was) log.say(`${why}，不当主人`)
+    else if (known && vague !== why) { vague = why; log.say(`原来记的主人，这次核对不了（${why}），先照旧`) }
   }
-  function take(m: Incoming, to: To): void {
-    const mine = isOwner(b, m.sender.staffId)
-    if (mine && o.unnamed(b.owner!.name) && m.sender.name) { b = { ...b, owner: { ...b.owner!, name: m.sender.name } }; o.onOwner(b.owner, b.owner!.staffId) }
-    if (!mine && !inList(b, m.sender.staffId)) visitor(m)
-    keepHook(m.conversationId, m.webhook, m.expires)
-    const quote = m.quote && history.find(m.quote, m.conversationId); if (quote) log.say(`引用的原文${quote.found ? '找到了' : '没找到'}：${quote.how}`)
-    if (!m.isGroup || m.mentionsMe) history.add({ dir: 'in', id: m.id, conv: m.conversationId, at: m.at, who: m.sender.name, text: m.text })
-    inbox.set(m.id, { name: m.sender.name, staffId: m.sender.staffId, group: m.isGroup, groupName: m.groupName, text: m.text, attach: m.attach, robotCode: m.robotCode, quote, quoteAttach: quote && !quote.files.length ? m.quote!.attach ?? null : null })
-    give(turns.push({ id: m.id, conversationId: m.conversationId, isGroup: m.isGroup, mentionsMe: m.mentionsMe, text: m.text, hasMedia: m.hasMedia, senderKey: m.sender.key, senderName: m.sender.name, quoted: !!m.quote }, Date.now()))
-    if (inbox.has(m.id)) void fetched(m.id) // 先下载着，交的时候就不用等
+  function take(msg: Incoming, to: To): void {
+    const mine = isOwner(b, msg.sender.staffId)
+    if (mine && o.unnamed(b.owner!.name) && msg.sender.name) { b = { ...b, owner: { ...b.owner!, name: msg.sender.name } }; o.onOwner(b.owner, b.owner!.staffId) }
+    if (!mine && !inList(b, msg.sender.staffId)) visitor(msg)
+    keepHook(msg.conversationId, msg.webhook, msg.expires)
+    const quote = msg.quote && history.find(msg.quote, msg.conversationId); if (quote) log.say(`引用的原文${quote.found ? '找到了' : '没找到'}：${inZh(quote.how)}`)
+    if (!msg.isGroup || msg.mentionsMe) history.add({ dir: 'in', id: msg.id, conv: msg.conversationId, at: msg.at, who: msg.sender.name, text: msg.text })
+    inbox.set(msg.id, { name: msg.sender.name, staffId: msg.sender.staffId, group: msg.isGroup, groupName: msg.groupName, text: msg.text, attach: msg.attach, robotCode: msg.robotCode, quote, quoteAttach: quote && !quote.files.length ? msg.quote!.attach ?? null : null })
+    give(turns.push({ id: msg.id, conversationId: msg.conversationId, isGroup: msg.isGroup, mentionsMe: msg.mentionsMe, text: msg.text, hasMedia: msg.hasMedia, senderKey: msg.sender.key, senderName: msg.sender.name, quoted: !!msg.quote }, Date.now()))
+    if (inbox.has(msg.id)) void fetched(msg.id) // 先下载着，交的时候就不用等
     o.onChange()
   }
-  function isCode(m: Incoming, to: To): boolean {
-    const r: Offer = binder.offer({ text: m.text, isGroup: m.isGroup, staffId: m.sender.staffId, name: m.sender.name })
-    if (r.kind === 'ignored' && !/^\s*绑定/.test(m.text)) return false
-    keepHook(m.conversationId, m.webhook, m.expires)
-    if (r.kind === 'ignored') { log.say(`认主人的口令没对上：${r.why}`); if (!m.isGroup) say(to, `没有认成：${r.why}。`, '认主人的结果'); return true }
-    code = null; b = { ...b, owner: r.owner }; log.say('口令对上了，认出主人'); o.onOwner(r.owner, ''); say(to, '认出来了，您是主人。现在可以直接找我了。', '认主人的结果'); return true
+  function isCode(msg: Incoming, to: To): boolean {
+    const r: Offer = binder.offer({ text: msg.text, isGroup: msg.isGroup, staffId: msg.sender.staffId, name: msg.sender.name })
+    if (r.kind === 'ignored' && !/^\s*(?:绑定|bind-)/i.test(msg.text)) return false // 口令的开头两种语言都认
+    keepHook(msg.conversationId, msg.webhook, msg.expires)
+    if (r.kind === 'ignored') { log.say(`认主人的口令没对上：${inZh(r.why)}`); if (!msg.isGroup) say(to, t('link.bind.failed', { why: r.why }), 'bound'); return true }
+    code = null; b = { ...b, owner: r.owner }; log.say('口令对上了，认出主人'); o.onOwner(r.owner, ''); say(to, t('link.bind.done'), 'bound'); return true
   }
   /** 记下来找过它、还不在名单里的人，面板上好加进名单。只记是谁，不记说了什么。 */
-  function visitor(m: Incoming): void { if (m.sender.staffId) strangers = [{ staffId: m.sender.staffId, name: m.sender.name, at: Date.now() }, ...strangers.filter((x) => x.staffId !== m.sender.staffId)].slice(0, 20) }
+  function visitor(msg: Incoming): void { if (msg.sender.staffId) strangers = [{ staffId: msg.sender.staffId, name: msg.sender.name, at: Date.now() }, ...strangers.filter((x) => x.staffId !== msg.sender.staffId)].slice(0, 20) }
   // ---------- 附件 ----------
   const files = new Map<string, Promise<Part>>()
   function fetched(id: string): Promise<Part> {
-    const k = inbox.get(id); if (!k) return Promise.resolve({ text: '（原话已经不在本机）', quotes: [], files: [] })
+    const k = inbox.get(id); if (!k) return Promise.resolve({ text: t('link.gone'), quotes: [], files: [] })
     const had = files.get(id); if (had) return had
     const p = (async (): Promise<Part> => {
       const get = (a: Attach): Promise<Got> => media.get(a, k.robotCode, id), [mine, quoted] = await Promise.all([Promise.all(k.attach.map(get)), k.quoteAttach ? get(k.quoteAttach) : null])
@@ -195,9 +204,9 @@ export function createLink(o: LinkOptions) {
 
   // ---------- 交给 bot ----------
   /** 日志里用同一个「第几件」把交出、回答、发回串起来，再往前靠消息尾号对上。 */
-  const no = (a: Ask): string => `第 ${a.seq} 件：`
+  const no = (a: Ask): string => forLog(`第 ${a.seq} 件：`)
   const toOf = (a: Ask): To => { const k = inbox.get(a.open.at(-1) ?? ''); return { conv: a.conversationId, group: a.isGroup, staffId: k?.staffId ?? '' } }
-  const brief = (a: Ask): string => { const s = [...a.open.map((id) => inbox.get(id)?.text ?? '').join(' ').replace(/\s+/g, ' ').trim()]; return s.length > 30 ? s.slice(0, 29).join('') + '…' : s.join('') || '上一句' }
+  const brief = (a: Ask): string => { const s = [...a.open.map((id) => inbox.get(id)?.text ?? '').join(' ').replace(/\s+/g, ' ').trim()]; return s.length > 30 ? s.slice(0, 29).join('') + '…' : s.join('') || t('link.late.last') }
   const drop = (j: Job): void => { jobs = jobs.filter((x) => x !== j) }
   function give(asks: Ask[]): void {
     for (const ask of asks) {
@@ -205,7 +214,7 @@ export function createLink(o: LinkOptions) {
       const now = Date.now(), recent = (gave.get(ask.conversationId) ?? []).filter((t) => now - t < LIMIT_MINUTES * MINUTE), to = toOf(ask)
       if (recent.length >= options.askLimit) {
         log.say(`${no(ask)}这个会话 ${LIMIT_MINUTES} 分钟里已经交了 ${recent.length} 次，到上限了，这次不交`)
-        const key = `limit:${ask.conversationId}`; if (ask.type === 'nomore') say(to, FALLBACK, '固定的一句'); else if (now - (told.get(key) ?? 0) > MINUTE) { told.set(key, now); say(to, TOO_MANY, '「请等一会儿」') }
+        const key = `limit:${ask.conversationId}`; if (ask.type === 'nomore') say(to, fallback(), 'fixed'); else if (now - (told.get(key) ?? 0) > MINUTE) { told.set(key, now); say(to, t('link.say.tooMany'), 'wait') }
         continue
       }
       gave.set(ask.conversationId, [...recent, now]); const j: Job = { ask, step: 'queued', requestId: '', at: now, replying: 0 }; jobs.push(j); lane(`in:${ask.conversationId}`, () => handed(j))
@@ -214,9 +223,9 @@ export function createLink(o: LinkOptions) {
   }
   function arm(): void {
     clearTimeout(turnTimer); const next = turns.nextAt(); if (next === null || halted) return
-    turnTimer = setTimeout(() => { try { give(turns.tick(Date.now())) } catch (e) { wrong(`合并消息时出错：${explain(e)}`); clearTimeout(turnTimer); turnTimer = setTimeout(arm, 5000) } }, Math.max(20, next - Date.now()))
+    turnTimer = setTimeout(() => { try { give(turns.tick(Date.now())) } catch (e) { wrong('link.wrong.merge', { why: shownError(e, short) }); clearTimeout(turnTimer); turnTimer = setTimeout(arm, 5000) } }, Math.max(20, next - Date.now()))
   }
-  let opening: Promise<{ ok: true; value: string } | { ok: false; why: string }> | null = null
+  let opening: Promise<{ ok: true; value: string } | { ok: false; why: Text }> | null = null
   /** 拿到能用的收发台，没有就开一个。 */
   const ready = (): NonNullable<typeof opening> => (opening ??= (async () => {
     if (desk) {
@@ -225,19 +234,19 @@ export function createLink(o: LinkOptions) {
       if (on !== false) return { ok: true as const, value: desk }
       lost()
     }
-    const r = await orca.open(); if (!r.ok) return { ok: false as const, why: `Orca 里的「钉钉」标签页开不出来（${r.why}）` }
+    const r = await orca.open(); if (!r.ok) return { ok: false as const, why: m('link.wrong.noDesk', { why: typeof r.why === 'string' ? log.mask(r.why).slice(0, 200) : r.why }) }
     desk = r.value; save(); return { ok: true as const, value: desk }
   })().finally(() => { opening = null }))
   /** 收发台被关了：正在等的那些，回答再也收不到，照实告诉对方。 */
   function lost(): void {
     const stuck = jobs.filter((j) => j.step === 'waiting'); log.say(`收发台不在了，可能被关掉了。${stuck.length} 件正在等回答的收不到了`)
-    desk = ''; jobs = jobs.filter((j) => j.step === 'queued' || j.step === 'sending'); for (const j of stuck) say(toOf(j.ask), SORRY, '「请再发一次」')
-    if (stuck.length) wrong('Orca 里的「钉钉」标签页被关了，正在等的回答收不到，已经请对方再发一次'); save()
+    desk = ''; jobs = jobs.filter((j) => j.step === 'queued' || j.step === 'sending'); for (const j of stuck) say(toOf(j.ask), t('link.say.sorry'), 'again')
+    if (stuck.length) wrong('link.wrong.deskClosed'); save()
   }
   async function hand(j: Job): Promise<void> {
     if (halted || !jobs.includes(j)) return // 停下了：还没交，下次启动接着交
     const a = j.ask, conv = a.conversationId, first = inbox.get(a.open.at(-1) ?? ''), to = toOf(a), parts = await Promise.all(a.open.map(fetched))
-    const fail = (why: string, sure: boolean): void => { drop(j); log.say(`${no(a)}没交成`); wrong(`没能交给 bot：${why}${sure ? '' : '。不确定它收到没有，所以没有重交'}`); say(to, sure ? SORRY : UNSURE, '「没处理成」'); save() }
+    const fail = (why: Text, sure: boolean): void => { drop(j); log.say(`${no(a)}没交成`); wrong(sure ? 'link.wrong.notHanded' : 'link.wrong.notHandedUnsure', { why }); say(to, t(sure ? 'link.say.sorry' : 'link.say.unsure'), 'failed'); save() }
     const letter = { name: a.senderName, staffId: to.staffId, isOwner: isOwner(b, to.staffId), group: a.isGroup, groupName: first?.groupName ?? '', parts, text: a.text, follow: a.follow, reminder: a.type === 'nomore', holdSeconds: options.holdSeconds, fileTag: mayGetFiles(b, to.staffId) ? fileTag : '' }
     let at = await ready(); if (halted) return
     if (!at.ok) { fail(at.why, true); return }
@@ -245,7 +254,7 @@ export function createLink(o: LinkOptions) {
     const subject = subjectOf(letter), body = bodyOf(letter), t0 = Date.now(); let chat = chats.get(conv) ?? '', r = await orca.send(at.value, chat, subject, body)
     if (!r.ok && chat && chatGone(r)) { log.say(no(a) + '原来的 Orca 聊天已经关了，换一个新聊天再交'); chat = ''; r = await orca.send(at.value, '', subject, body) }
     if (!r.ok && isPaused(r)) { // Orca 直接退回，确定没交到。同一个会话十分钟只说一次
-      drop(j); wrong('bot 暂停了，来的消息没有交给它，已经请对方等恢复了再发'); const key = `paused:${conv}`; if (Date.now() - (told.get(key) ?? 0) > PAUSED_EVERY) { told.set(key, Date.now()); say(to, PAUSED, '「暂停着」') } else log.say(`${no(a)}十分钟内说过「暂停着」了，不再说`)
+      drop(j); wrong('link.wrong.botPaused'); const key = `paused:${conv}`; if (Date.now() - (told.get(key) ?? 0) > PAUSED_EVERY) { told.set(key, Date.now()); say(to, t('link.say.paused'), 'paused') } else log.say(`${no(a)}十分钟内说过「暂停着」了，不再说`)
       save(); o.onPaused(); return
     }
     if (!r.ok) { fail(r.why, r.none); return }
@@ -255,7 +264,7 @@ export function createLink(o: LinkOptions) {
 
   /** 交的时候插件自己出了错：不能让它一直占着，也不能没有下文。 */
   async function handed(j: Job): Promise<void> {
-    try { await hand(j) } catch (e) { if (jobs.includes(j) && j.step !== 'waiting') { drop(j); say(toOf(j.ask), j.step === 'queued' ? SORRY : UNSURE, '「没处理成」'); save() } throw e }
+    try { await hand(j) } catch (e) { if (jobs.includes(j) && j.step !== 'waiting') { drop(j); say(toOf(j.ask), t(j.step === 'queued' ? 'link.say.sorry' : 'link.say.unsure'), 'failed'); save() } throw e }
   }
 
   // ---------- 取回答 ----------
@@ -263,29 +272,29 @@ export function createLink(o: LinkOptions) {
   function gap(): number {
     const now = Date.now(); return Math.min(...jobs.map((j) => { const age = now - j.at; return j.step === 'waiting' ? (age < 3 * MINUTE ? 2000 : age < 30 * MINUTE ? 5000 : 30000) : j.step === 'answered' ? (age < 10 * MINUTE ? 5000 : 30000) : Infinity }))
   }
-  function plan(ms = gap()): void { clearTimeout(pollTimer); if (!halted && Number.isFinite(ms)) pollTimer = setTimeout(() => { void poll().catch((e: unknown) => wrong(`取回答时出错：${explain(e)}`)).finally(() => plan()) }, ms) }
+  function plan(ms = gap()): void { clearTimeout(pollTimer); if (!halted && Number.isFinite(ms)) pollTimer = setTimeout(() => { void poll().catch((e: unknown) => wrong('link.wrong.poll', { why: shownError(e, short) })).finally(() => plan()) }, ms) }
   async function poll(): Promise<void> {
     if (!desk || !jobs.some((j) => j.requestId)) return
     const mine = desk, r = await orca.answers(mine); if (halted || mine !== desk) return
     if (r.ok) { if (inboxFails) { log.say(`取回答恢复了，之前连着 ${inboxFails} 次没取成`); inboxFails = 0 } for (const a of r.value) if (!took.has(a.id)) answered(a) }
-    else if (++inboxFails === 5) wrong(`连着 5 次没取到 bot 的回答，还在继续试：${r.why}`)
+    else if (++inboxFails === 5) wrong('link.wrong.inbox', { why: r.why })
     if (Date.now() - lastLook > SETTLE && Date.now() - startedAt > SETTLE) { lastLook = Date.now(); if (await orca.alive(mine) === false && mine === desk) lost() }
     const now = Date.now()
     for (const j of [...jobs]) {
       if (j.step === 'answered' && !j.replying && now - j.at > 60 * MINUTE) { drop(j); save() }
-      else if (j.step === 'waiting' && now - j.at > DAY) { drop(j); wrong('有一句等了一天，bot 也没回答，不等了'); save() }
+      else if (j.step === 'waiting' && now - j.at > DAY) { drop(j); wrong('link.wrong.dayOld'); save() }
     }
   }
   function answered(a: { id: string; requestId: string; body: string; chat: string }): void {
     const j = jobs.find((x) => x.requestId === a.requestId); if (!j) return
     took.add(a.id); if (a.chat) chats.set(j.ask.conversationId, a.chat)
-    const again = j.step === 'answered', s = stripClosing(a.body), v = turns.answer(j.ask, s.text, Date.now()), took1 = `等了 ${Math.round((Date.now() - j.at) / 1000)} 秒${again ? '，是补充的回答' : ''}`
+    const again = j.step === 'answered', s = stripClosing(a.body), v = turns.answer(j.ask, s.text, Date.now()), took1 = forLog(`等了 ${Math.round((Date.now() - j.at) / 1000)} 秒${again ? '，是补充的回答' : ''}`)
     if (s.stripped) log.say('回答里夹着给主人检查用的格式，已去掉')
     j.step = 'answered'; j.at = Date.now(); arm()
     if (v.send === null) { log.say(`${no(j.ask)}bot 没有正式回答（${took1}）：${v.why}`); save(); o.onChange(); return }
     const got = takeFiles(v.send, fileTag), to = toOf(j.ask); log.say(`${no(j.ask)}bot 回答了（${took1}），${got.text.length} 字${got.files.length ? `，要发 ${got.files.length} 个文件` : ''}`); if (got.odd) log.say(`${no(j.ask)}回答里有像发文件的记号，但编号不对或没有单独一行，当普通文字发`)
-    const late = got.text && turns.newer(j.ask) ? `回复您说的「${brief(j.ask)}」：\n\n` : ''; if (late) log.say(`${no(j.ask)}对方又说了别的，回答前面标明是回哪一句`)
-    j.replying++; save(); lane(`out:${to.conv}`, async () => { try { const sent = !got.text || await reply(to, late + got.text, '回答', no(j.ask)), bad = got.files.length ? await deliver(j, to, got.files) : []; if (sent && !bad.length) well(!!got.files.length); if (bad.length) await reply(to, bad.join('\n'), '「文件没发成」', no(j.ask)) } finally { j.replying--; save(); o.onChange() } })
+    const late = got.text && turns.newer(j.ask) ? t('link.late', { said: brief(j.ask) }) : ''; if (late) log.say(`${no(j.ask)}对方又说了别的，回答前面标明是回哪一句`)
+    j.replying++; save(); lane(`out:${to.conv}`, async () => { try { const sent = !got.text || await reply(to, late + got.text, 'answer', no(j.ask)), bad = got.files.length ? await deliver(j, to, got.files) : []; if (sent && !bad.length) well(!!got.files.length); if (bad.length) await reply(to, bad.join('\n'), 'files', no(j.ask)) } finally { j.replying--; save(); o.onChange() } })
   }
 
   // ---------- 起、停 ----------
@@ -296,9 +305,9 @@ export function createLink(o: LinkOptions) {
   }
   function resume(): void {
     for (const j of [...jobs]) {
-      if (j.replying) { j.replying = 0; wrong('上次停下时，有一句回答正在往钉钉发。不确定对方收到没有，所以没有重发，已经告诉对方'); say(toOf(j.ask), HALF, '「可能没发全」') }
+      if (j.replying) { j.replying = 0; wrong('link.wrong.halfSent'); say(toOf(j.ask), t('link.say.half'), 'half') }
       if (j.step === 'queued') { log.say(`${no(j.ask)}上次还没交，接着交`); lane(`in:${j.ask.conversationId}`, () => handed(j)) }
-      if (j.step === 'sending') { drop(j); wrong('上次停下时，有一句正在交给 bot。不确定交到没有，所以没有重交'); say(toOf(j.ask), UNSURE, '「没处理成」') }
+      if (j.step === 'sending') { drop(j); wrong('link.wrong.halfHanded'); say(toOf(j.ask), t('link.say.unsure'), 'failed') }
     }
     if (jobs.some((j) => j.step === 'waiting')) log.say('上次有问题还在等 bot 回答，接着等')
     save(); arm(); plan(1000)
@@ -312,9 +321,9 @@ export function createLink(o: LinkOptions) {
     /** 收消息的程序正常情况下不会自己停。万一出错停了，等一会儿再开，不能就这么算了。 */
     for (let n = 0; !halted; n++) {
       try { await runStream({ apiBase: options.apiBase, clientId: b.robot!.clientId, clientSecret: o.clientSecret, signal: halt.signal, log, onMessage, onStatus, onPause: (f) => { skip = f } }) }
-      catch (e) { log.say((e as Error).stack ?? ''); const s = Math.min(300, 10 * 2 ** n); wrong(`收消息的程序出错停了，${s} 秒后再开：${explain(e)}`); onStatus({ state: 'off', why: '插件自己出错了，会自动再试', since: Date.now() }); await new Promise<void>((r) => { const t = setTimeout(r, s * 1000); halt.signal.addEventListener('abort', () => { clearTimeout(t); r() }) }) }
+      catch (e) { log.say((e as Error).stack ?? ''); const s = Math.min(300, 10 * 2 ** n); wrong('link.wrong.streamRetry', { s, why: explain(e) }); onStatus({ state: 'off', why: m('link.live.retrying'), since: Date.now() }); await new Promise<void>((r) => { const t = setTimeout(r, s * 1000); halt.signal.addEventListener('abort', () => { clearTimeout(t); r() }) }) }
     }
-  })().catch((e: unknown) => { wrong(`收消息的程序停了：${explain(e)}`); live = { state: 'off', why: '插件自己出错了，请看日志', since: Date.now() }; o.onChange() })
+  })().catch((e: unknown) => { wrong('link.wrong.streamDead', { why: shownError(e, short) }); live = { state: 'off', why: m('link.live.dead'), since: Date.now() }; o.onChange() })
   return {
     status: (): LinkStatus => { const w = jobs.filter((j) => j.step !== 'answered'); return { live, lastAt, downs: downs.filter((x) => x.to > Date.now() - DAY), downSince, waiting: w.length, waitingSince: w.length ? Math.min(...w.map((j) => j.at)) : 0, trouble, code: code && code.until > Date.now() ? code : null, strangers, robotCode } },
     /** 断着的话，不等了，马上再连。 */

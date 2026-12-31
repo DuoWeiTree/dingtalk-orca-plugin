@@ -1,8 +1,8 @@
 {
   "manifestVersion": 2,
   "id": "dingtalk",
-  "name": "钉钉（非官方）",
-  "version": "0.5.0",
+  "name": "钉钉 DingTalk（非官方 Unofficial）",
+  "version": "0.6.0",
   "description": "让本机的 Orca bot 接上钉钉：机器人代答，个人事件提醒。非官方社区插件，与钉钉无隶属关系、未获其认可。 / Connects your Orca bots to DingTalk: robot replies and personal event alerts. Unofficial community plugin, not affiliated with or endorsed by DingTalk.",
   "icon": "assets/icon.webp",
   "cover": { "path": "assets/cover.webp", "alt": "DingTalk (Unofficial) for Orca: the plugin panel with the Silent, Copilot and Autopilot modes" },
@@ -20,9 +20,9 @@
   "pluginApi": 1,
   "main": "src/worker.ts",
   "contributes": {
-    "panels": [{ "id": "main", "title": "钉钉", "icon": "bot", "entry": "src/ui/panel.html" }],
-    "commands": [{ "id": "open", "title": "钉钉：打开面板" }, { "id": "check", "title": "钉钉：重新检查设置" }],
-    "statusBarItems": [{ "id": "state", "text": "钉钉：正在检查", "icon": "bot", "command": "open" }]
+    "panels": [{ "id": "main", "title": "钉钉 DingTalk", "icon": "bot", "entry": "src/ui/panel.html" }],
+    "commands": [{ "id": "open", "title": "钉钉：打开面板 / DingTalk: Open panel" }, { "id": "check", "title": "钉钉：重新检查设置 / DingTalk: Recheck settings" }],
+    "statusBarItems": [{ "id": "state", "text": "钉钉 DingTalk", "icon": "bot", "command": "open" }]
   },
   "capabilities": [{ "kind": "secrets:own" }]
 }

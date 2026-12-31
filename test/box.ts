@@ -2,10 +2,10 @@
 import { mockHost, mountWorker, test as base } from 'orca/testing'
 import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Done, State, Traffic } from '../src/protocol'
+import type { Done, Shown, State, Traffic } from '../src/protocol'
 import * as worker from '../src/worker'
 import { markOf } from '../src/outbox'
-import { asker, BOTS, CLIENT, ding as raw, fakeDing, fakeOrca, SECRET, sentTo, tmp, type Sent } from './help'
+import { asker, BOTS, CLIENT, ding as raw, fakeDing, fakeOrca, SECRET, seen, sentTo, tmp, type Sent } from './help'
 const open = new Set<() => Promise<void>>()
 export const test = (name: string, fn: () => Promise<void>) => base(name, async () => { try { await fn() } finally { for (const f of open) await f() } })
 export const OWNER = 'staff-000111', until = async <T>(what: string, get: () => T | Promise<T>, ms = 9000): Promise<Exclude<T, false | 0 | '' | null | undefined>> => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { const v = await get(); if (v) return v as Exclude<T, false | 0 | '' | null | undefined>; await new Promise((r) => setTimeout(r, 20)) } throw new Error(`没等到：${what}`) }
@@ -18,8 +18,10 @@ export async function box(o: Opt = {}) {
   const start = () => { const host = mockHost({ results: { 'secrets.protection': { status: 'os-keyring' } }, secrets }); return mountWorker(worker, { host }).then((w) => ({ host, w })) }
   let on = await start()
   const b = {
-    dir, root, d, sent: () => sentTo(dir), ask: asker(() => on.w.request as never) as (n: string, i?: unknown) => Promise<Done>, state: () => on.w.request('state.get') as Promise<State>,
-    live: async (id = 'x1'): Promise<Traffic | null | undefined> => (await b.state()).rows.find((r) => r.connection?.id === id)?.connection?.live, up: (n = 1) => until('连上钉钉', () => d.live.size === n), push: (text: string, x = {}) => d.push(raw(d.base, text, x)),
+    dir, root, d, sent: () => sentTo(dir),
+    /** 操作的结果、后台给的情况，都照中文写成字再给测试，和面板收到以后一样；rawState 是没写成字的原样，看英文时用。 */
+    ask: async (n: string, i?: unknown) => seen(await asker(() => on.w.request as never)(n, i) as Done), state: async () => seen(await b.rawState()), rawState: () => on.w.request('state.get') as Promise<State>,
+    live: async (id = 'x1'): Promise<Shown<Traffic> | null | undefined> => (await b.state()).rows.find((r) => r.connection?.id === id)?.connection?.live, up: (n = 1) => until('连上钉钉', () => d.live.size === n), push: (text: string, x = {}) => d.push(raw(d.base, text, x)),
     command: (id: string) => on.w.command(id),
     letter: (n = 1): Promise<Sent> => until(`第 ${n} 封信`, () => b.sent()[n - 1]), said: (n = 1) => until(`钉钉里第 ${n} 句`, () => d.said[n - 1]), config: () => JSON.parse(readFileSync(cfg, 'utf8')), respond: (m: string, x: unknown) => on.host.respond(m, x), secrets: () => on.host.data().secrets as Record<string, string>,
     logs: () => [...on.w.logs, ...readdirSync(path.join(root, 'logs')).map((f) => readFileSync(path.join(root, 'logs', f), 'utf8'))].join('\n'), stop: async () => { secrets = { ...b.secrets() }; await on.w.deactivate() }, start: async () => { on = await start() },

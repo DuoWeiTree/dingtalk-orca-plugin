@@ -1,15 +1,27 @@
 // 面板：把后台给的情况画出来，把点的按钮告诉后台。停在哪一屏由后台记着，所以切走再切回来不会丢。
-import { arrows, copy, draw, modeOf, tips, toast, unpick } from './common.js'
+// 语言：后台的情况没到之前照 Orca 的界面语言；到了以后照后台说的（state.lang）。后台给的每一句先留着原样，画之前照现在的语言写成字，所以换语言时正显示着的状态和错误会跟着换。
+import { arrows, copy, draw, dress, lang, langOf, localize, modeOf, setLang, t, tips, toast, unpick } from './common.js'
 import { bare, panel } from './panel-view.js'
-/** @import { Opened, State } from '../protocol' */
+/** @import { State as Raw } from '../protocol' */
+/** @import { Opened, State } from './common.js' */
 /** @import { Ui } from './panel-view.js' */
-const frame = /** @type {HTMLElement} */ (document.getElementById('frame')), mount = /** @type {HTMLElement} */ (document.getElementById('mount')), ask = orca.plugin.request
+const frame = /** @type {HTMLElement} */ (document.getElementById('frame')), mount = /** @type {HTMLElement} */ (document.getElementById('mount'))
+/** Orca 的界面语言；拿不到就照浏览器的。 */
+const locale = () => orca.locale || navigator.language
+/** 页面自己的语言标记、标题、读屏的名字，照现在的语言。 */
+const named = () => { dress(t('name')); frame.setAttribute('aria-label', t('name')) }
+setLang(langOf(locale())); named()
+/** 问后台。给人看的话，收到就照现在的语言写成字。 @template {keyof import('orca').PluginRequests} K @param {K} name @param {import('orca').PluginRequestArgs<K>} args */
+const ask = async (name, ...args) => localize(await orca.plugin.request(name, ...args))
 /** 切模式的轻面板收着时的样子。没确认的改动，收起来就作废。 */
 const SHUT = { modes: false, sure: false, ack: false, pick: '' }
-let state = /** @type {State | null} */ (null), ui = /** @type {Ui} */ ({ drawer: false, open: '', asking: '', busy: '', menu: '', of: '', redo: '', ...SHUT })
+/** got 是后台给的原样；state 是照现在的语言写成字以后的，画的时候用它。 */
+let got = /** @type {Raw | null} */ (null), state = /** @type {State | null} */ (null), ui = /** @type {Ui} */ ({ drawer: false, open: '', asking: '', busy: '', menu: '', of: '', redo: '', ...SHUT })
+/** 收到后台的情况：先定语言，再把里面每一句写成字。语言变了，页面的标题也跟着换。 @param {Raw} s */
+function take(s) { const was = lang(); got = s; setLang(s.lang); state = localize(s); if (was !== lang()) { console.info(`界面语言换成 ${lang()}（设置里选的是 ${s.language}）`); named() } }
 const show = () => { if (state) draw(mount, panel(state, ui)) }
 const change = (/** @type {Partial<Ui>} */ x) => { ui = { ...ui, ...x }; show() }
-const failed = (/** @type {unknown} */ e) => { console.error(e); toast(`没做成：${e instanceof Error ? e.message : String(e)}`) }
+const failed = (/** @type {unknown} */ e) => { console.error(e); toast(t('ui.toast.failed', { why: e instanceof Error ? e.message : String(e) })) }
 /** 浏览器没打开的话，改用 Orca 自带的办法，它会先问一句。 @param {Promise<Opened>} job */
 async function open(job) {
   const d = await job; if (d.ok || !d.url) { if (!d.ok) toast(d.message); return }
@@ -74,16 +86,19 @@ mount.addEventListener('change', (e) => {
   else if (i.dataset.in === 'swap' && state) ask('event.mode', { mode: state.mode, botId: i.value, agreed: state.mode === 'auto' }).then((r) => { toast(r.message); if (!r.ok) unpick(i) }, (x) => { unpick(i); failed(x) })
 })
 orca.plugin.on('state.changed', (s) => {
-  const fresh = state ? s.rows.filter((r) => r.foundAt && !state?.rows.some((o) => o.botId === r.botId)) : []; state = s; show()
-  if (fresh.length) toast(`已自动发现新建的 bot：${fresh.map((r) => r.botName).join('、')}`)
+  const fresh = got ? s.rows.filter((r) => r.foundAt && !got?.rows.some((o) => o.botId === r.botId)) : []; take(s); show()
+  if (fresh.length) toast(t('panel.toast.found', { names: fresh.map((r) => r.botName) }))
 })
 tips(frame)
 /** 装着的是哪一版，面板自己从清单里读：后台没起来时也看得到。读不到就写「v?」。 */
 const installed = fetch('../../orca-plugin.json', { cache: 'no-store' }).then(async (r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return String(/** @type {{ version?: unknown }} */ (await r.json()).version ?? '') }).catch((/** @type {unknown} */ e) => { console.error('面板读不到 orca-plugin.json 里的版本号', e); return '' })
-let dead = ''
-const waitFor = async () => { const v = await installed; if (!state) draw(mount, bare(v, dead)) }
+/** 后台没有回应时它说的原因：null 是还在等，空的是没说原因。画的时候才照现在的语言写。 */
+let dead = /** @type {string | null} */ (null)
+const waitFor = async () => { const v = await installed; if (!state) draw(mount, bare(v, dead === null ? '' : dead || t('panel.bare.noReason'))) }
 waitFor()
-ask('state.get').then((s) => { state ??= s; show() }, (/** @type {Error} */ e) => { console.error(e); dead = e.message || '没有说原因'; return waitFor() })
-setInterval(show, 1000) // 倒计时、「几分钟前」
-const here = () => { ask('panel.here').catch((/** @type {unknown} */ e) => console.error('后台没回应', e)) }
+/** 每次都把 Orca 的界面语言带上：后台照它定状态栏和本机网页的语言，Orca 换了语言也跟得上。 */
+const here = () => { ask('panel.here', { locale: locale() }).catch((/** @type {unknown} */ e) => console.error('后台没回应 panel.here', e)) }
+// 先报语言，再要情况：后台照先后办，拿到的第一份情况就已经是报过以后的，不会先闪一下别的语言
 here(); setInterval(here, 5000)
+orca.plugin.request('state.get').then((s) => { if (!got) take(s); show() }, (/** @type {Error} */ e) => { console.error('后台没有回应 state.get', e); dead = e.message || ''; return waitFor() })
+setInterval(show, 1000) // 倒计时、「几分钟前」

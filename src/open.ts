@@ -4,6 +4,7 @@ import { accessSync, constants, existsSync, mkdirSync, readdirSync, writeFileSyn
 import path from 'node:path'
 import { dwsEnv, nativeDws } from './dws'
 import { explain, type Log } from './log'
+import { forLog } from './text'
 type Ran = { code: number | null; out: string; bad?: Error; slow: boolean }
 /** 跑一个系统命令。到时间还没结束的不杀：有的浏览器会一直占着打开它的命令。 */
 function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, ms: number, keep: boolean): Promise<Ran> {
@@ -26,7 +27,7 @@ export function noBrowser(cli: string, dir: string, log: Log, win = process.plat
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     if (win) { // 只留空文件夹就找不到 node 了，所以要直接开原生程序
-      const one = nativeDws(cli, log); if (!/\.exe$/i.test(one)) return no(`找不到原生程序，只有 ${one}`); if (readdirSync(dir).length) return no(`${dir} 里有别的东西`); return { cli: one, env: { ...NO_SCREEN, PATH: dir } }
+      const one = nativeDws(cli, log); if (!/\.exe$/i.test(one)) return no(forLog(`找不到原生程序，只有 ${one}`)); if (readdirSync(dir).length) return no(forLog(`${dir} 里有别的东西`)); return { cli: one, env: { ...NO_SCREEN, PATH: dir } }
     }
     for (const n of ['xdg-open', 'open']) { const f = path.join(dir, n); if (!existsSync(f)) writeFileSync(f, '#!/bin/sh\nexit 0\n', { mode: 0o700 }); accessSync(f, constants.X_OK) } // 所在的盘不让运行程序时，会跳过它去找真的，所以要看一眼
     return { cli, env: { ...NO_SCREEN, PATH: [dir, dwsEnv(cli).PATH].filter(Boolean).join(path.delimiter) } }

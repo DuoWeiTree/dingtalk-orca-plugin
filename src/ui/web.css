@@ -1296,3 +1296,17 @@ html.dark { color-scheme: dark; }
 .secondary-title .seg-btn { display: inline-flex; align-items: center; gap: 6px; }
 .secondary-title { flex-wrap: wrap; }
 @media (max-width: 860px) { .org-switch-grid { grid-template-columns: 1fr; } }
+
+/* 0.6.0 英文界面：英文比中文长，只做放得下所需的最小改动，字号不动。 */
+/* 语言那一行：放不下时三个选项整体换到下一行。 */
+.lang-row { flex-wrap: wrap; gap: 10px 20px; }
+.lang-row .pref-label { white-space: nowrap; }
+/* 下面几条只在英文下生效（脚本设的 <html lang="en">），中文一处不变。 */
+/* 标题长了先折标题，数字框不被挤扁（挤扁了单位会被裁掉）。 */
+:lang(en) .num-field { flex-shrink: 0; }
+/* 左栏按中文字数定的 236px 放不下英文的标题和栏目名。 */
+@media (min-width: 861px) { :lang(en) .app-shell { grid-template-columns: 264px minmax(0, 1fr); } }
+/* 各类事件那几行：英文的名字和说明比中文长，照中文定的列宽会折成两三行，而状态那一列空着一大块。把地方让给名字。 */
+@media (min-width: 861px) { :lang(en) .event-row { grid-template-columns: minmax(0, 1fr) 112px 96px auto; } }
+/* 很窄时：英文单词不能从中间断，一行里放不下标题和数字框，数字框换到下一行靠右。 */
+@media (max-width: 420px) { :lang(en) .pref-row { flex-wrap: wrap; row-gap: 10px; } :lang(en) .pref-row .num-field { margin-left: auto; } }

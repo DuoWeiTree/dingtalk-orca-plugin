@@ -3,7 +3,8 @@ import { assert } from 'orca/testing'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Company } from '../src/protocol'
+import { dwsForBot } from '../src/dws'
+import type { Company, Shown } from '../src/protocol'
 import { inboxRoot, openInbox } from '../src/store/inbox'
 import { quiet, until } from './box'
 import { idOf, ME, TWO, type Plan } from './dws'
@@ -12,14 +13,14 @@ import { answer } from './help'
 const TODO = 'user_todo_task_create', TAG = /\[\[DINGTALK-REPLY-\w+\]\]/, LOG = { say: () => {}, hideId: () => {}, hideSecret: () => {} } as never
 const sqlOf = (w: typeof ME, q: string): void => { const db = new DatabaseSync(path.join(dirOf(w), 'inbox.db')); db.exec(q); db.close() }
 type Pc = Awaited<ReturnType<typeof pc>>
-const co = async (b: Pc, org: string): Promise<Company> => (await b.state()).companies.find((x) => x.org === org)!, is = (b: Pc, org: string, state: string) => until(`${org} ${state}`, async () => { const x = await co(b, org); return x?.state === state && x }), cfg = (b: Pc) => JSON.parse(readFileSync(path.join(b.root, 'personal.json'), 'utf8')), all = (b: Pc) => b.state().then((s) => s.issues.filter((i) => !i.endAt).map((i) => i.msg))
+const co = async (b: Pc, org: string): Promise<Shown<Company>> => (await b.state()).companies.find((x) => x.org === org)!, is = (b: Pc, org: string, state: string) => until(`${org} ${state}`, async () => { const x = await co(b, org); return x?.state === state && x }), cfg = (b: Pc) => JSON.parse(readFileSync(path.join(b.root, 'personal.json'), 'utf8')), all = (b: Pc) => b.state().then((s) => s.issues.filter((i) => !i.endAt).map((i) => i.msg))
 /** 两家都登录着、都在收，默认是第一家。 */
 const two = async (plan: Plan = {}, mode = 'copilot', options = {}): Promise<Pc> => { const b = await pc({ in: [TWO, ME], ...plan }, { ...FAST, ...options }, 'new'); assert.equal((await b.mode(mode) as { ok: boolean }).ok, true); await is(b, '假公司', 'on'); await is(b, '第二公司', 'on'); return b }
 
 test('两家都收：每家只开两个监听程序（邮件单独），每条命令写明是哪家；各存各的，信里写明是哪家公司，bot 用 dws 时照着写', async () => {
   const b = await two(); assert.deepEqual([b.dws.live(ME).length, b.dws.live(TWO).length], [2, 2]); assert.ok(b.dws.calls().filter((l) => !/^(profile|version|auth|skill)/.test(l)).every((l) => l.includes('--profile')))
   b.dws.feed(say('o2o_all', '盘点表给我'), ME); const one = await until('第一封', () => b.news()[0]); b.dws.feed(say('o2o_all', '发货单给我', { conversation_id: 'c2', sender: '来信人乙' }), TWO); const other = await until('第二封', () => b.news()[1])
-  assert.match(one.subject, /^［假公司］来信人甲（私聊）：盘点表给我/); assert.match(one.body, /从「假公司」的登录收到的，说给主人听时写明是哪家。要用 dws 查或者办，每条命令都写上 --profile "假公司:小测"/); assert.match(other.subject, /^［第二公司］/); assert.match(other.body, /私聊，对方是来信人乙，从「第二公司」的登录收到的/)
+  assert.match(one.subject, /^［假公司］来信人甲（私聊）：盘点表给我/); assert.ok(one.body.includes(`从「假公司」的登录收到的，说给主人听时写明是哪家。要用 ${dwsForBot(b.dws.cli, b.dws.cli)} 查或者办，每条命令都写上 --profile "假公司:小测"`), one.body) // 测试里登录工具是设置里另外指的，信里就写它在哪；平常写的是 dws; assert.match(other.subject, /^［第二公司］/); assert.match(other.body, /私聊，对方是来信人乙，从「第二公司」的登录收到的/)
   assert.deepEqual([b.sql('SELECT text FROM messages'), b.sql('SELECT text FROM messages', TWO)], [[{ text: '盘点表给我' }], [{ text: '发货单给我' }]]); assert.match(b.logs(), /〔第二公司〕收/); for (const w of [idOf(ME), idOf(TWO), TWO.corp_id]) assert.ok(!b.logs().includes(w)); assert.equal(cfg(b).mode, 'copilot')
 })
 test('副驾驶开着时再加一家：第一家一下都没停，新的照现在的模式直接开始收，主人关掉的那种新的也不收；默认没变', async () => {

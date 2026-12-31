@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { explain, type Log } from '../log'
 import { hasInbox, inboxRoot, peek, same, type Msg } from './inbox'
+import { forLog } from '../text'
 const KEEP = 2000
 export type Asleep = ReturnType<typeof createAsleep>
 export function createAsleep(log: Log) {
@@ -12,7 +13,8 @@ export function createAsleep(log: Log) {
   const close = (): void => { clearTimeout(timer); for (const x of open.values()) x?.db.close(); open.clear() }
   function get(dir: string, name: string): { org: string; db: DatabaseSync } | null {
     if (open.has(dir)) return open.get(dir)!; let x: { org: string; db: DatabaseSync } | null = null
-    try { const f = path.join(dir, 'whose.json'), w = hasInbox(dir) && existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) as { name?: string; org?: string } : null; if (w?.name === name) x = { org: w.org || '另一家', db: peek(dir) } } catch (e) { log.say(`退出了的一家存下的打不开，它提醒过的可能会再说一遍：${explain(e)}`) } // 换了一个人登录的，不拿来比
+    try { const f = path.join(dir, 'whose.json'), w = hasInbox(dir) && existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) as { name?: string; org?: string } : null; if (w?.name === name) x = { org: w.org || forLog('另一家'), db: peek(dir) }
+ } catch (e) { log.say(`退出了的一家存下的打不开，它提醒过的可能会再说一遍：${explain(e)}`) } // 换了一个人登录的，不拿来比
     open.set(dir, x); return x
   }
   return {

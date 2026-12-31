@@ -2,6 +2,7 @@
 // dws 在本机按「身份 + 哪一种事件」记着失败：每失败一次，下次要等得更久（半分钟、2 分钟、11 分钟、半小时），成功一次就清掉；
 // 它说不能试的，直接停一小时。没到时间去试，它自己就挡下了，不会到钉钉那里。
 import net from 'node:net'
+import { forLog } from './text'
 /** dws 没开成时给的几样。held：它自己先挡下了，这次没有到钉钉那里；until：几点以前不要再试，0 是没说。 */
 export type Miss = { retryable?: boolean; until: number; held: boolean }
 export const MINUTE = 60000, HOUR = 60 * MINUTE
@@ -16,8 +17,9 @@ export function plan(m: Miss, used: number, now = Date.now()): { next: number; u
 }
 /** 几点几分，往后凑整，免得写的时间到了还不行。 */
 export const clock = (t: number): string => { const d = new Date(Math.ceil(t / MINUTE) * MINUTE); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }
-/** 网络通不通：只连一下 dws 要去的那个地方，不发东西。没通就先不让 dws 去开，免得白白记一次失败。返回空是通的，不然是原因。 */
+/** 网络通不通：只连一下 dws 要去的那个地方，不发东西。没通就先不让 dws 去开，免得白白记一次失败。返回空是通的，不然是原因，写进日志：连的谁、等了多久或者是哪个错误代号。 */
+
 export function offline(ms = 5000): Promise<string> {
   const [host, port] = (process.env.DINGTALK_ORCA_NET || 'mcp.dingtalk.com:443').split(':') as [string, string]
-  return new Promise((r) => { const s = net.connect({ host, port: Number(port) }), end = (why: string): void => { s.destroy(); r(why) }; s.setTimeout(ms, () => end(`${host}:${port} ${ms / 1000} 秒没连上`)); s.once('connect', () => end('')).once('error', (e: NodeJS.ErrnoException) => end(`${host}:${port} ${e.code ?? e.message}`)) })
+  return new Promise((r) => { const s = net.connect({ host, port: Number(port) }), end = (why: string): void => { s.destroy(); r(why) }; s.setTimeout(ms, () => end(forLog(`${host}:${port} ${ms / 1000} 秒没连上`))); s.once('connect', () => end('')).once('error', (e: NodeJS.ErrnoException) => end(`${host}:${port} ${e.code ?? e.message}`)) })
 }

@@ -6,6 +6,7 @@ import { createLink } from '../src/link'
 import { newBinding } from '../src/config'
 import { DEFAULTS } from '../src/fields'
 import { createLog } from '../src/log'
+import { inZh } from '../src/text'
 import { B, box, OWNER, quiet, test, until } from './box'
 import { answer, BOTS, CLIENT, ding, fakeDing, fakeOrca, SECRET, sentTo, tmp } from './help'
 
@@ -32,7 +33,7 @@ test('「钉钉」标签页被关了：正在等的请他再发一次；下一�
   const dir = tmp(), d = await fakeDing(), b = { ...newBinding('x1'), ...B('x1', CLIENT, 'b1') } as ReturnType<typeof newBinding>, said: string[] = []; b.access = { ...newBinding().access }
   const l = createLink({ binding: b, clientSecret: SECRET, dir: path.join(dir, 'x1'), options: { ...DEFAULTS, apiBase: d.base, quietSeconds: 1, orcaCli: fakeOrca(dir, BOTS) }, botName: '小甲', log: createLog((x) => said.push(x)), hooks: { read: async () => null, keep: async () => {} }, onChange: () => {}, onOwner: () => {}, whois: async () => ({ is: 'unknown', why: '没登录' }), saying: () => {}, onPaused: () => {}, unnamed: () => false, settleMs: 100 })
   try {
-    await until('连上', () => d.live.size); d.push(ding(d.base, '一是什么？')); const s = await until('信', () => sentTo(dir)[0]); rmSync(path.join(dir, `term-${s.from}`)); assert.match((await until('告诉他', () => d.said[0])).text, /请再发一次/); assert.match(l.status().trouble!.text, /标签页被关了/); assert.equal(l.status().waiting, 0)
+    await until('连上', () => d.live.size); d.push(ding(d.base, '一是什么？')); const s = await until('信', () => sentTo(dir)[0]); rmSync(path.join(dir, `term-${s.from}`)); assert.match((await until('告诉他', () => d.said[0])).text, /请再发一次/); assert.match(inZh(l.status().trouble!.text), /标签页被关了/); assert.equal(l.status().waiting, 0)
     d.push(ding(d.base, '二是什么？')); const t = await until('新的信', () => sentTo(dir)[1]); assert.notEqual(t.from, s.from); assert.equal(t.asked, s.chat); assert.ok(existsSync(path.join(dir, `term-${t.from}`)))
   } finally { await l.stop(); d.close() }
 })

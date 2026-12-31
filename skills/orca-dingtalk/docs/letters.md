@@ -3,6 +3,21 @@
 
 这里和信里写的不一样时，以信里写的为准。
 
+## 英文写的信
+
+主人把界面换成英文时，信是英文写的，意思和办法都一样。下面各节说到的词，对照着看：
+
+| 中文的信里 | 英文的信里 |
+|---|---|
+| 【钉钉转来的消息】 | [Message from DingTalk] |
+| 【钉钉转来的提醒】 | [Reminder from DingTalk] |
+| 【主人在钉钉里收到的】 | [Received in DingTalk] |
+| 「副驾驶」「全自动」 | Copilot、Autopilot |
+| 不是主人 | not the owner |
+| 来自公司外的人 | from someone outside the company |
+| 「怎么收尾」那一段 | how to wrap up in this Orca chat |
+| 只回「好了」 | write only "OK" |
+
 ## 回答命令
 
 | 结果 | 意思 | 怎么办 |

@@ -6,7 +6,7 @@ import { changeBinding, changeOptions, readConfig } from '../src/config'
 import { ACCESS_DEFAULTS, DEFAULTS, FIELDS, optionProblem, type Options } from '../src/fields'
 import { homePaths, prepareHome } from '../src/home'
 import { createLog, explain } from '../src/log'
-import { tmp } from './help'
+import { seen, tmp } from './help'
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8), at = (root: string) => homePaths({ DINGTALK_ORCA_HOME: root })
 
 test('统一目录：默认在 home 下，环境变量能改，写相对路径就报错', () => {
@@ -46,7 +46,7 @@ test('日志：密钥、令牌、ID 都打码；过期的清掉；写不进去�
   const files = readdirSync(d).sort(); assert.equal(files.length, 2); assert.ok(!files.includes('2020-01-01.log')); const text = readFileSync(path.join(d, files[0]!), 'utf8')
   for (const t of [text, said.join()]) { assert.ok(!t.includes('secret+x') && !t.includes('secret%2Bx') && !t.includes('12345') && !t.includes('zzz'), t); assert.match(t, /staf…/) }
   assert.equal(mode(path.join(d, files[0]!)), '600'); assert.equal(text.trim().split('\n').length, 2)
-  log.open(path.join(d, 'gone'), 14); log.say('一'); log.say('二'); assert.equal(said.filter((s) => /日志写不进文件/.test(s)).length, 1); assert.match(log.problem(), /ENOENT/)
+  log.open(path.join(d, 'gone'), 14); log.say('一'); log.say('二'); assert.equal(said.filter((s) => /日志写不进文件/.test(s)).length, 1); assert.match(seen(log.problem()), /ENOENT/)
 })
 test('错误说得全：带上底层错误码和地址', () => {
   const inner = Object.assign(new AggregateError([Object.assign(new Error('x'), { code: 'ETIMEDOUT', address: '1.2.3.4', port: 443 })]), { code: 'ETIMEDOUT' }); assert.match(explain(new TypeError('fetch failed', { cause: inner })), /fetch failed.*原因=ETIMEDOUT.*1\.2\.3\.4:443/); assert.match(explain('字'), /不是错误对象/)

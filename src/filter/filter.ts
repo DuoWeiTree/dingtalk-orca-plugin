@@ -1,5 +1,6 @@
 // 把连着发的几句合成一件事，挡掉重复的、群里没 @ 的、只是客套的。纯逻辑：不联网、不读时钟、不起定时器，时间由外面给。
 import type { Incoming } from '../dingtalk/message'
+import { forLog, zhOnly } from '../text'
 export type Item = Pick<Incoming, 'id' | 'conversationId' | 'isGroup' | 'mentionsMe' | 'text' | 'hasMedia'> & { senderKey: string; senderName: string; quoted: boolean }
 export type FilterOptions = {
   /** 这么久没新消息，就算发完了；最后一句明显说完了，等短一点。 */
@@ -15,15 +16,16 @@ export type FilterOptions = {
   /** 机器人的名字；去掉正文里的 @名字 后再判断。 */
   names: string[]
 }
-const GREETINGS = ['在', '在吗', '在不', '在不在', '在么', '在嘛', '有人吗', '有人在吗', '你好', '您好', '你好啊', 'hi', 'hello', 'hey', '哈喽', '哈啰', '嗨', '早', '早上好', '上午好', '中午好', '下午好', '晚上好', '忙吗', '在忙吗', '方便吗', '打扰了', '打扰一下', '请问', '请问在吗']
-const CHATTER = ['嗯', '嗯嗯', '哦', '哦哦', '噢', '好', '好的', '好哒', '好滴', '好嘞', 'ok', 'okay', '收到', '知道了', '明白', '明白了', '谢谢', '谢谢你', '谢啦', '多谢', '辛苦了', '辛苦', '哈哈', '哈哈哈', '呵呵', '666', '赞', '1']
+// 招呼和客套话是照着认的词，不是给人看的：中文、英文一直都认，不跟界面语言走。
+const GREETINGS = [...zhOnly('在|在吗|在不|在不在|在么|在嘛|有人吗|有人在吗|你好|您好|你好啊|哈喽|哈啰|嗨|早|早上好|上午好|中午好|下午好|晚上好|忙吗|在忙吗|方便吗|打扰了|打扰一下|请问|请问在吗').split('|'), 'hi', 'hello', 'hey', 'hi there', 'hello there', 'good morning', 'good afternoon', 'good evening', 'are you there', 'anyone there', 'excuse me']
+const CHATTER = [...zhOnly('嗯|嗯嗯|哦|哦哦|噢|好|好的|好哒|好滴|好嘞|收到|知道了|明白|明白了|谢谢|谢谢你|谢啦|多谢|辛苦了|辛苦|哈哈|哈哈哈|呵呵|赞').split('|'), 'ok', 'okay', '666', '1', 'thanks', 'thank you', 'thx', 'got it', 'noted', 'haha', 'lol']
 const strip = (s: string): string => s.toLowerCase().replace(/\[[^\[\]\s]{1,6}\]/g, '').replace(/[\s\p{P}\p{S}\p{Extended_Pictographic}\u200d\ufe0f]+/gu, '')
-const FINISHED = /(?:[?？。!！]|谢谢|谢了|辛苦了?|多谢|就这些|就这样|没了|说完了|以上|吗|呢|怎么办|怎么弄|是什么|多少)$/
+const FINISHED = /(?:[?？。!！]|谢谢|谢了|辛苦了?|多谢|就这些|就这样|没了|说完了|以上|吗|呢|怎么办|怎么弄|是什么|多少|\bthanks|\bthank you|\bthat's all|\bthat is all)$/i
 const greet = new Set(GREETINGS.map(strip)), chat = new Set(CHATTER.map(strip)), greetLong = [...greet].filter((x) => x.length > 1).sort((a, b) => b.length - a.length)
 /** 只是招呼以外的客套：「好的」「收到」、一个表情。 */
-export const chatter = (t: string): boolean => { const s = strip(t); return !/\[(图片|文件|语音|视频|链接|卡片|名片|位置|聊天记录)/.test(t) && (!s || chat.has(s)) }
+export const chatter = (t: string): boolean => { const s = strip(t); return !/\[(图片|文件|语音|视频|链接|卡片|名片|位置|聊天记录|Image|File|Voice|Video)/.test(t) && (!s || chat.has(s)) }
 type Box = { conversationId: string; senderKey: string; senderName: string; isGroup: boolean; items: Item[]; first: number; last: number; workAt: number }
-/** 交出去的一件事。text 是合起来的原话。 */
+/** 交出去的一件事。text 是合起来的原话。reason 只写进日志。 */
 export type Batch = { conversationId: string; isGroup: boolean; senderKey: string; senderName: string; text: string; ids: string[]; reason: string; waitedMs: number }
 export type FilterState = { boxes: [string, Box][]; follow: [string, number][]; seen: [string, number][] }
 export const keyOf = (o: { conversationId: string; senderKey: string }): string => JSON.stringify([o.conversationId, o.senderKey]) // 每个会话里的每个人各算各的
@@ -50,24 +52,24 @@ export function createFilter(options: Partial<FilterOptions> = {}, onDrop: (m: I
     const out: Batch[] = []
     for (const [key, b] of [...boxes].sort((x, y) => dueOf(x[1]) - dueOf(y[1]))) {
       if (now < dueOf(b)) continue
-      if (!b.workAt) { boxes.delete(key); for (const i of b.items) onDrop(i, '只打了招呼，没说事'); continue }
-      out.push(emit(key, b, now >= b.workAt + o.maxWaitMs ? '等太久了' : '说完了', now))
+      if (!b.workAt) { boxes.delete(key); for (const i of b.items) onDrop(i, forLog('只打了招呼，没说事')); continue }
+      out.push(emit(key, b, forLog(now >= b.workAt + o.maxWaitMs ? '等太久了' : '说完了'), now))
     }
     for (const [k, t] of follow) if (t < now) follow.delete(k)
     return out
   }
   function push(m: Item, now: number): Batch[] {
-    if (seen.has(m.id)) { onDrop(m, '重复'); return [] }
+    if (seen.has(m.id)) { onDrop(m, forLog('重复')); return [] }
     seen.set(m.id, now); for (const [id, t] of seen) { if (now - t < 86400000 && seen.size <= 2000) break; seen.delete(id) }
     const key = keyOf(m), out = tick(now), drop = (why: string): Batch[] => { onDrop(m, why); return out }
-    if (m.isGroup) { if (m.mentionsMe) follow.set(key, now + o.followMs); else if ((follow.get(key) ?? -Infinity) < now) return drop('群里没 @ 我') }
+    if (m.isGroup) { if (m.mentionsMe) follow.set(key, now + o.followMs); else if ((follow.get(key) ?? -Infinity) < now) return drop(forLog('群里没 @ 我')) }
     const k = kind(m), b = boxes.get(key)
-    if (k === 'chatter' && !b?.workAt) return drop('只是客套话')
-    if (k === 'empty' && !b && !(m.isGroup && m.mentionsMe)) return drop('没有内容')
+    if (k === 'chatter' && !b?.workAt) return drop(forLog('只是客套话'))
+    if (k === 'empty' && !b && !(m.isGroup && m.mentionsMe)) return drop(forLog('没有内容'))
     const box: Box = b ?? { conversationId: m.conversationId, senderKey: m.senderKey, senderName: m.senderName, isGroup: m.isGroup, items: [], first: now, last: now, workAt: 0 }
     if (k === 'work') box.workAt ||= now
     box.items.push(m); box.last = now; boxes.set(key, box)
-    if (box.workAt && (box.items.length >= o.maxMessages || box.items.reduce((n, i) => n + i.text.length, 0) >= o.maxChars)) out.push(emit(key, box, '攒太多了', now))
+    if (box.workAt && (box.items.length >= o.maxMessages || box.items.reduce((n, i) => n + i.text.length, 0) >= o.maxChars)) out.push(emit(key, box, forLog('攒太多了'), now))
     return out
   }
   return {

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { ACCESS_DEFAULTS, DEFAULTS, FIELDS, FILES, isOption, optionProblem, type Files, type Options } from './fields'
 import { explain } from './log'
+import { list, m, semi, told, type Text } from './text'
 
 export type Person = { staffId: string; name: string }
 export type Binding = {
@@ -23,64 +24,64 @@ const LOOKS_SECRET = /secret|password|token/i
 export const newBinding = (id: string = randomBytes(4).toString('hex')): Binding => ({ id, source: 'robot', robot: null, bot: null, owner: null, access: { ...ACCESS_DEFAULTS, list: [] } })
 export const emptyConfig = (): Config => ({ bindings: [], options: { ...DEFAULTS } })
 
-function readBinding(raw: Raw, id: string, at: string, problems: string[]): Binding {
+function readBinding(raw: Raw, id: string, at: Text, problems: Text[]): Binding {
   const b = newBinding(id)
   for (const [k, keys] of Object.entries(SHAPES)) {
     const v = raw[k]; if (v === undefined || v === null) continue
     const miss = keys.filter((x) => !isObj(v) || !text(v[x]))
-    if (miss.length) problems.push(`${at}.${k} 里缺：${miss.join('、')}。当作没设置`)
+    if (miss.length) problems.push(m('config.missing', { at, k, miss: list(miss) }))
     else Object.assign(b, { [k]: Object.fromEntries(keys.map((x) => [x, String((v as Raw)[x]).trim()])) })
   }
   if (b.robot && isObj(raw.robot) && text(raw.robot.name)) b.robot.name = raw.robot.name.trim()
   if (b.robot && isObj(raw.robot) && text(raw.robot.corpId)) b.robot.corpId = raw.robot.corpId.trim()
   if (b.owner && isObj(raw.owner) && raw.owner.sure === true) b.owner.sure = true
-  const a = raw.access ?? {}, bad = (k: string, why: string) => problems.push(`${at}.access${k}：${why}`)
-  if (!isObj(a)) bad('', '应该是一对大括号。先用默认值')
+  const a = raw.access ?? {}, bad = (k: Text, why: Text) => problems.push(m('config.access', { at, k, why }))
+  if (!isObj(a)) bad('', m('config.needBraces'))
   else {
     // 写错了退回最窄的，不能因为写错字就放开
-    if (a.files !== undefined) { if (typeof a.files === 'string' && Object.hasOwn(FILES, a.files)) b.access.files = a.files as Files; else { b.access.files = 'owner'; bad('.files', `只能是 ${Object.keys(FILES).join('、')}。先当作只有主人`) } }
+    if (a.files !== undefined) { if (typeof a.files === 'string' && Object.hasOwn(FILES, a.files)) b.access.files = a.files as Files; else { b.access.files = 'owner'; bad('.files', m('config.files', { all: list(Object.keys(FILES)) })) } }
     if (a.list !== undefined) {
-      if (!Array.isArray(a.list)) bad('.list', '应该是一对方括号。先当作空名单')
-      else a.list.forEach((p, i) => { if (isObj(p) && text(p.staffId) && text(p.name)) b.access.list.push({ staffId: p.staffId.trim(), name: p.name.trim() }); else bad(`.list 第 ${i + 1} 人`, '缺 staffId 或 name，没有算进去') })
+      if (!Array.isArray(a.list)) bad('.list', m('config.needBrackets'))
+      else a.list.forEach((p, i) => { if (isObj(p) && text(p.staffId) && text(p.name)) b.access.list.push({ staffId: p.staffId.trim(), name: p.name.trim() }); else bad(m('config.listAt', { n: i + 1 }), m('config.listBad')) })
     }
   }
-  if (raw.source !== undefined && raw.source !== 'robot') problems.push(`${at}.source：这一版只认 robot`)
+  if (raw.source !== undefined && raw.source !== 'robot') problems.push(m('config.source', { at }))
   return b
 }
 /** problems 不空时，面板要逐条说出来；broken 表示整个文件读不了，这时不许覆盖它。 */
-export type Loaded = { config: Config; problems: string[]; broken: boolean; raw: Raw }
+export type Loaded = { config: Config; problems: Text[]; broken: boolean; raw: Raw }
 export function readConfig(file: string): Loaded {
-  const config = emptyConfig(), problems: string[] = []
+  const config = emptyConfig(), problems: Text[] = []
   if (!existsSync(file)) return { config, problems, broken: false, raw: {} }
-  const broken = (why: string): Loaded => ({ config, problems: [why], broken: true, raw: {} })
+  const broken = (why: Text): Loaded => ({ config, problems: [why], broken: true, raw: {} })
   let raw: unknown
-  try { raw = JSON.parse(readFileSync(file, 'utf8')) } catch (e) { return broken(e instanceof SyntaxError ? '不是正确的 JSON 格式' : `读不了：${explain(e)}`) } // 语法错误的原文会带出文件内容，不照抄
-  if (!isObj(raw)) return broken('最外层应该是一对大括号')
-  if (raw.version !== undefined && raw.version !== 1) return broken(`version 是 ${JSON.stringify(raw.version)}，这个插件只认 1（可能是更新的插件写的）`)
-  if (raw.bindings !== undefined && !Array.isArray(raw.bindings)) return broken('bindings 应该是一对方括号')
-  const walk = (o: object, at: string): void => { for (const [k, v] of Object.entries(o)) { if (LOOKS_SECRET.test(k)) problems.push(`${at}${k}：密钥不该写在这个文件里。请删掉，并去钉钉后台换一个新的`); else if (typeof v === 'object' && v) walk(v, `${at}${k}.`) } }
+  try { raw = JSON.parse(readFileSync(file, 'utf8')) } catch (e) { return broken(e instanceof SyntaxError ? m('config.notJson') : m('config.unreadable', { why: explain(e) })) } // 语法错误的原文会带出文件内容，不照抄
+  if (!isObj(raw)) return broken(m('config.topBraces'))
+  if (raw.version !== undefined && raw.version !== 1) return broken(m('config.version', { v: JSON.stringify(raw.version) }))
+  if (raw.bindings !== undefined && !Array.isArray(raw.bindings)) return broken(m('config.bindingsBrackets'))
+  const walk = (o: object, at: string): void => { for (const [k, v] of Object.entries(o)) { if (LOOKS_SECRET.test(k)) problems.push(m('config.secret', { at: `${at}${k}` })); else if (typeof v === 'object' && v) walk(v, `${at}${k}.`) } }
   walk(raw, '')
   ;((raw.bindings ?? []) as unknown[]).forEach((r, i) => {
-    const at = `第 ${i + 1} 个绑定`
-    if (!isObj(r) || !text(r.id) || !/^[\w-]{1,40}$/.test(r.id)) { problems.push(`${at}：缺 id，没有用它`); return }
-    if (config.bindings.some((b) => b.id === r.id)) { problems.push(`${at}：id 和前面的重复，没有用它`); return }
+    const at = m('config.binding', { n: i + 1 })
+    if (!isObj(r) || !text(r.id) || !/^[\w-]{1,40}$/.test(r.id)) { problems.push(m('config.noId', { at })); return }
+    if (config.bindings.some((b) => b.id === r.id)) { problems.push(m('config.dupId', { at })); return }
     const b = readBinding(r, r.id, at, problems)
     // 同一个机器人连两次，钉钉会把消息随机分给其中一边
-    if (b.robot && config.bindings.some((x) => x.robot?.clientId === b.robot!.clientId)) { problems.push(`${at}：这个机器人前面已经绑过了，没有用它`); return }
+    if (b.robot && config.bindings.some((x) => x.robot?.clientId === b.robot!.clientId)) { problems.push(m('config.dupRobot', { at })); return }
     config.bindings.push(b)
   })
-  if (raw.options !== undefined && !isObj(raw.options)) problems.push('options 应该是一对大括号。先用默认值')
+  if (raw.options !== undefined && !isObj(raw.options)) problems.push(m('config.optionsBraces'))
   else for (const [k, v] of Object.entries(raw.options ?? {})) {
-    if (!isOption(k)) { problems.push(`options.${k}：不认识这一项，没有用它`); continue }
+    if (!isOption(k)) { problems.push(m('config.unknown', { k: `options.${k}` })); continue }
     const why = optionProblem(k, v)
-    if (why) problems.push(`options.${k}（${FIELDS[k].label}）：${why}。先用默认值`); else Object.assign(config.options, { [k]: v })
+    if (why) problems.push(m('config.badOption', { k, label: FIELDS[k].label, why })); else Object.assign(config.options, { [k]: v })
   }
-  for (const k of Object.keys(raw)) if (!['version', 'bindings', 'options'].includes(k) && !LOOKS_SECRET.test(k)) problems.push(`${k}：不认识这一项，没有用它`)
+  for (const k of Object.keys(raw)) if (!['version', 'bindings', 'options'].includes(k) && !LOOKS_SECRET.test(k)) problems.push(m('config.unknown', { k }))
   return { config, problems, broken: false, raw }
 }
 function change(file: string, edit: (raw: Raw) => Raw): void {
   const now = readConfig(file)
-  if (now.broken) throw new Error(`配置文件有问题，没有改动它：${now.problems.join('；')}`)
+  if (now.broken) throw told('config.locked', { why: semi(now.problems) })
   const tmp = `${file}.${process.pid}.tmp` // 先写临时文件再换名，写到一半断电也不会坏
   try { writeFileSync(tmp, JSON.stringify({ version: 1, ...edit(now.raw) }, null, 2) + '\n', { mode: 0o600 }); renameSync(tmp, file) } catch (e) { rmSync(tmp, { force: true }); throw e }
 }
@@ -102,9 +103,9 @@ export function changeOptions(file: string, patch: Partial<Record<keyof Options,
   change(file, (raw) => ({ ...raw, options: Object.fromEntries(Object.entries({ ...(isObj(raw.options) ? raw.options : {}), ...patch }).filter(([, v]) => v !== undefined)) }))
 }
 /** 0.4.2 和以前，由插件定「谁可以找它」，留下这几项。现在不用了。 */
-const OLD_WHO = { owner: '只有主人', list: '主人和名单里的人', everyone: '所有人' } as const, OLD_KEYS = ['who', 'outside', 'reply'] as const
+const OLD_WHO = { owner: m('config.old.owner'), list: m('config.old.list') }, OLD_KEYS = ['who', 'outside', 'reply'] as const
 /** 还留着老几项的绑定。was 是原来管着的范围；原来就是所有人的，或者只剩别的几项的，是空的。写错字的，老版本当作只有主人。 */
-export function oldAccess(raw: Raw): { id: string; was: string }[] {
+export function oldAccess(raw: Raw): { id: string; was: Text }[] {
   return (Array.isArray(raw.bindings) ? raw.bindings : []).flatMap((b: unknown) => {
     if (!isObj(b) || !text(b.id)) return []; const a = isObj(b.access) ? b.access : {}; if (!('confirmed' in b) && !OLD_KEYS.some((k) => k in a)) return []
     return [{ id: b.id, was: a.who === undefined || a.who === 'everyone' ? '' : a.who === 'list' ? OLD_WHO.list : OLD_WHO.owner }]

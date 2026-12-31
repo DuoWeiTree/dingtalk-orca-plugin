@@ -3,18 +3,19 @@ import { execFile } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { forLog } from './text'
 type Proc = { pid: number; parent: number; cmd: string }
 const run = promisify(execFile)
 /** 只认 dws 收聊天的那几种命令。别的事件可以同时收，不算。 */
 export const listening = (cmd: string): boolean => /(^|[\s/\\"'])dws(\.exe|\.cmd|\.js)?(?=["'\s]|$)|dingtalk-workspace-cli/i.test(cmd) && (/\sevent\s+consume\s.*user_im_message_receive/.test(cmd) || /\sevent\s+\+listen-im(\s|$)/.test(cmd))
 /** 命令里明写的身份，像「公司:人」。没写就是空的。 */
 const named = (cmd: string): string[] => [...cmd.matchAll(/(?<=[\s"'])--profile["'^]*(?:=|\s)[\s"'^]*([^\s"'^]+)/g)].map((m) => m[1]!)
-/** 算不算在和自己抢。me 是插件现在登录的「公司:人」。只有明写了、而且看得出是另一个身份的才不算：两个账号各收各的。看不出来的都算，宁可多拦。 */
+/** 算不算在和自己抢。me 是插件现在登录的「公司:人」。只有明写了、而且看得出是另一个身份的才不算：两个账号各收各的。看不出来的都算，宁可多拦。why 只进日志。 */
 export function rivals(cmd: string, me: string): { counts: boolean; why: string } {
   const who = named(cmd), full = /^[^:]+:[^:]+$/
-  if (!who.length) return { counts: true, why: '没写是哪个账号' }
-  if (!full.test(me) || !who.every((w) => full.test(w))) return { counts: true, why: '看不出是哪个账号' }
-  return who.includes(me) ? { counts: true, why: '是同一个账号' } : { counts: false, why: '是别的账号' }
+  if (!who.length) return { counts: true, why: forLog('没写是哪个账号') }
+  if (!full.test(me) || !who.every((w) => full.test(w))) return { counts: true, why: forLog('看不出是哪个账号') }
+  return who.includes(me) ? { counts: true, why: forLog('是同一个账号') } : { counts: false, why: forLog('是别的账号') }
 }
 async function all(): Promise<Proc[]> {
   if (process.platform === 'linux') {
@@ -29,5 +30,6 @@ async function all(): Promise<Proc[]> {
 export async function others(me: string): Promise<{ pids: number[]; each: string }> {
   const found = (await all()).filter((p) => listening(p.cmd)), mine = new Set([process.pid]); for (let i = 0; i < 3; i++) for (const p of found) if (mine.has(p.parent)) mine.add(p.pid)
   const judged = found.filter((p) => !mine.has(p.pid)).map((p) => ({ pid: p.pid, ...rivals(p.cmd, me) }))
-  return { pids: judged.filter((x) => x.counts).map((x) => x.pid), each: judged.map((x) => `${x.pid} ${x.counts ? '算' : '不算'}，${x.why}`).join('；') }
+  return { pids: judged.filter((x) => x.counts).map((x) => x.pid), each: forLog(judged.map((x) => `${x.pid} ${x.counts ? '算' : '不算'}，${x.why}`).join('；')) }
+
 }

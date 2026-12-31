@@ -1312,3 +1312,17 @@ html.dark .qr-overlay {
 .org-issue-bar .btn { flex-shrink: 0; }
 @container panel (max-width: 295px) { .org-stack-head { padding: 7px 10px 4px; } .org-list { padding: 0 6px 6px; } .org-add-label { display: none; } .org-stack-title .help-chip { display: none; } .org-add-btn { padding: 0 6px; } }
 @container panel (min-width: 680px) { .org-stack-head { padding-left: 22px; padding-right: 22px; } .org-list { padding: 0 16px 8px; } }
+
+/* 0.6.0 英文界面：英文比中文长，只做放得下所需的最小改动，字号不动。 */
+/* 底栏右边那几个字：很窄时换成短的那份（中文两份一样）。 */
+.more-short { display: none; }
+@container panel (max-width: 295px) {
+  .more-long { display: none; }
+  .more-short { display: inline; }
+  /* 名字上下排时不许撑出去盖住右边的状态词：超出就省略。 */
+  .bot-pair > .bot-name, .bot-pair > .robot-name { max-width: 100%; }
+  /* 只在英文下（脚本设的 <html lang="en">）：插件名比中文长，很窄时让给标题和问题数。 */
+  :lang(en) .sub-header .plugin-name { display: none; }
+  :lang(en) .org-stack-title .count-pill { display: none; }
+  :lang(en) .footer-link { padding: 0 4px; }
+}

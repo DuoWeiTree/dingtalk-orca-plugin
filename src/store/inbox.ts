@@ -9,6 +9,7 @@ import { writePrivate } from './files'
 import { CHANGES, find, type Ask, type Found } from './find'
 import { createPending, type Sort } from './pending'
 import { HELPER, NEAR, type Chat, type Letter } from '../same'
+import { forLog, m as said, Told } from '../text'
 /** 所有账号的都在这下面。放在 dws 自己的文件夹旁边，它登录、退出、升级都不会动这里。 */
 export const inboxRoot = (): string => path.join(process.env.DWS_CONFIG_DIR || path.join(userHome(), '.dws'), 'orca-dingtalk')
 const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
@@ -62,7 +63,8 @@ function dig(v: unknown, names: string[]): string {
 export type Sender = { single: boolean | null; conv: string; senderId: string; sender: string; text: string; /** 是断开以后从聊天记录里补的。 */ filled: boolean }
 /** 交给 bot 的非聊天事件是哪一种。有人进会、会议结束不用说。 */
 const sortOf = (type: string): Sort | '' => (/^user_mail/.test(type) ? 'mail' : /^user_calendar/.test(type) ? 'calendar' : /^user_oa/.test(type) ? 'stamp' : /^user_todo/.test(type) ? 'todo' : /_(invited|started)$/.test(type) ? 'video' : '')
-const NAMES: Partial<Record<Sort, string>> = { mail: '邮件', calendar: '日历', stamp: '审批', todo: '待办', video: '会议' }
+/** 日志里怎么叫这几种。 */
+const NAMES: Partial<Record<Sort, string>> = { mail: forLog('邮件'), calendar: forLog('日历'), stamp: forLog('审批'), todo: forLog('待办'), video: forLog('会议') }
 /** 一条聊天。 */
 export type Msg = { id: string; at: number; conv: string; single: boolean | null; title: string; senderId: string; sender: string; text: string; me: boolean; quoted?: unknown; forwarded?: unknown; filled: boolean }
 /** 这个库里有没有同一条：编号一样，或者都是私聊、人和内容一样、相差不到 1 秒。gap 是差多少毫秒，编号一样就是 0。 */
@@ -72,7 +74,7 @@ export function same(db: DatabaseSync, m: Msg): { id: string; gap: number } | nu
 }
 let Sqlite: typeof DatabaseSync | null = null
 /** 只读着打开一家存下的。已经打开过别的一家才能用。 */
-export function peek(dir: string): DatabaseSync { if (!Sqlite) throw new Error('数据库的程序还没载入'); return new Sqlite(path.join(dir, DB), { readOnly: true }) }
+export function peek(dir: string): DatabaseSync { if (!Sqlite) throw new Error(forLog('数据库的程序还没载入')); return new Sqlite(path.join(dir, DB), { readOnly: true }) }
 export type Inbox = Awaited<ReturnType<typeof openInbox>>
 export const hasInbox = (dir: string): boolean => existsSync(path.join(dir, DB))
 export async function openInbox(dir: string, whose: { name: string; org: string }, log: Log) {
@@ -81,7 +83,7 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
   closeSync(openSync(f, 'a', 0o600)); if (process.platform !== 'win32') chmodSync(f, 0o600) // 先建好空文件：数据库旁边的临时文件会照它的权限来
   const db: DatabaseSync = new Database(f)
   try {
-    db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=3000'); const v = num((db.prepare('PRAGMA user_version').get() as Rec).user_version); if (v > VERSION) throw new Error('是更新的插件写的，这一版看不懂')
+    db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=3000'); const v = num((db.prepare('PRAGMA user_version').get() as Rec).user_version); if (v > VERSION) throw new Told(said('inbox.newer')) // 会写到界面上：「存个人事件的文件打不开：……」
     db.exec(`BEGIN; ${TABLES} ${CHANGES} INSERT OR IGNORE INTO chores(kind,id,arg,next) SELECT 'group',id,'',${Date.now()} FROM conversations WHERE single=0 AND title IS NULL; PRAGMA user_version=${VERSION}; COMMIT`); writePrivate(path.join(dir, 'whose.json'), JSON.stringify(whose, null, 2) + '\n')
   } catch (e) { db.close(); throw e }
   const run = (sql: string, ...a: SQLInputValue[]): number => Number(db.prepare(sql).run(...a).changes)
@@ -115,7 +117,7 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
   const raw = (type: string, id: string, at: number, r: Rec): boolean => run('INSERT OR IGNORE INTO raw(id,at,type,body) VALUES(?,?,?,?)', `${type}:${id}`, at, type, JSON.stringify(clean(r))) > 0
   function one(r: Rec): boolean {
     const type = str(r.type), at = num(r.event_time) || num(r.timestamp) || Date.now(), im = type.startsWith('user_im_message_receive'), id = im ? str(r.message_id) : str(r.biz_id) || str(r.event_id)
-    const object = str(im ? r.message_id : /^user_mail/.test(type) ? r.message_id : /^user_calendar/.test(type) ? r.calendar_event_id : /^user_oa/.test(type) ? r.process_instance_id : /^user_todo/.test(type) ? r.task_id : r.room_id || r.biz_id); if (!object || r.projection_error) throw new Odd(`少了要紧的字段${r.projection_error ? `（${str(r.projection_error)}）` : ''}`)
+    const object = str(im ? r.message_id : /^user_mail/.test(type) ? r.message_id : /^user_calendar/.test(type) ? r.calendar_event_id : /^user_oa/.test(type) ? r.process_instance_id : /^user_todo/.test(type) ? r.task_id : r.room_id || r.biz_id); if (!object || r.projection_error) throw new Odd(forLog(`少了要紧的字段${r.projection_error ? `（${str(r.projection_error)}）` : ''}`))
     const m: Msg | null = im ? { id: object, at, conv: str(r.conversation_id), single: type.includes('o2o') ? true : /group|_at$/.test(type) ? false : null, title: '', senderId: str(r.sender_open_dingtalk_id), sender: str(r.sender), text: str(r.content), me: type.endsWith('_at'), quoted: r.quoted_message, forwarded: r.forward_messages, filled: false } : null; if (m && repeated(m)) return false
     if (!raw(type, id, at, r)) return false
     if (m) message(m)
@@ -155,10 +157,11 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     /** 收到过的里面，用这个名字发言的有哪些编号，新的在前。 */
     named: (name: string): string[] => (db.prepare("SELECT sender_id id FROM messages WHERE sender=? AND sender_id<>'' GROUP BY sender_id ORDER BY max(at) DESC LIMIT 20").all(name) as { id: string }[]).map((r) => r.id),
     /** 存一条事件。返回是不是新的；缺了要紧的字段，留下原文再抛错，以后还查得到。 */
-    save(r: Rec): boolean { try { return whole(() => one(r)) } catch (e) { if (e instanceof Odd) { raw(str(r.type), str(r.event_id) || str(r.biz_id) || String(Date.now()), Date.now(), r); e.message += '，只留了原文' } throw e } },
+    save(r: Rec): boolean { try { return whole(() => one(r)) } catch (e) { if (e instanceof Odd) { raw(str(r.type), str(r.event_id) || str(r.biz_id) || String(Date.now()), Date.now(), r); e.message += forLog('，只留了原文') } throw e } },
     /** 存一批从聊天记录里翻出来的，返回一共几条、几条是新的。me：都是 @ 我的。want：私聊、群消息只开了一种时，另一种不存。 */
     fill: (out: Rec, me: boolean, want: (single: boolean | null) => boolean): { all: number; fresh: number } => whole(() => {
-      const list = (out.result as Rec | undefined)?.conversationMessagesList; if (!Array.isArray(list)) throw new Error('回应里没有聊天记录'); let all = 0, fresh = 0
+      const list = (out.result as Rec | undefined)?.conversationMessagesList; if (!Array.isArray(list)) throw new Error(forLog('回应里没有聊天记录'))
+; let all = 0, fresh = 0
       for (const c of list as Rec[]) for (const m of (Array.isArray(c.messages) ? c.messages : []) as Rec[]) {
         const id = str(m.openMessageId) || str(m.messageId), one = m.singleChat ?? c.singleChat; if (!id || !want(typeof one === 'boolean' ? one : null)) continue; all++
         const x: Msg = { id, at: fromBeijing(str(m.createTime)) || Date.now(), conv: str(m.openConversationId) || str(c.openConversationId), single: typeof one === 'boolean' ? one : null, title: str(c.title), senderId: str(m.senderOpenDingTalkId), sender: str(m.sender), text: str(m.content) || str(m.text), me, filled: true }; if (!repeated(x) && message(x)) fresh++

@@ -1,7 +1,8 @@
 import { assert, test } from 'orca/testing'
 import { BIND_MINUTES, BIND_TRIES, createBinding } from '../src/binding'
+import { inZh } from '../src/text'
 const m = (text: string, o = {}) => ({ text, isGroup: false, staffId: 's1', name: '甲', ...o })
-const why = (o: ReturnType<ReturnType<typeof createBinding>['offer']>) => (o.kind === 'ignored' ? o.why : o.kind)
+const why = (o: ReturnType<ReturnType<typeof createBinding>['offer']>) => (o.kind === 'ignored' ? inZh(o.why) : o.kind)
 test('私聊发对口令就绑定；大小写空格不计较；用过就作废', () => {
   const b = createBinding(() => 0), { code } = b.start(); assert.match(code, /^绑定-[A-Z2-9]{8}$/); const r = b.offer(m(` ${code.toLowerCase()} `)); assert.deepEqual(r, { kind: 'bound', owner: { staffId: 's1', name: '甲', boundAt: '1970-01-01T00:00:00.000Z', sure: true } }); assert.equal(why(b.offer(m(code, { staffId: 's2' }))), '没有在等绑定')
 })

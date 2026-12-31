@@ -6,7 +6,7 @@ Connects DingTalk to [Orca](https://orca.dev): a bot you choose watches your Din
 
 **Unofficial community plugin. Not affiliated with or endorsed by DingTalk.**
 
-The interface is in Chinese. The Chinese labels are given in brackets below.
+The interface comes in English and Chinese. It follows Orca's language by default; see [Language](#language) to switch.
 
 ![The plugin in Copilot mode: the bot reports a new direct message in an Orca chat, and the mode menu is open in the side panel](assets/shot-copilot.webp)
 
@@ -16,13 +16,13 @@ The interface is in Chinese. The Chinese labels are given in brackets below.
 
 You choose how much the bot does with what reaches you in DingTalk. Switch at any time from the side panel.
 
-**Silent (静默)** is the default. Nothing is listened to and no memory is used. When you need something, ask a bot to look it up.
+**Silent** is the default. Nothing is listened to and no memory is used. When you need something, ask a bot to look it up.
 
 ![Silent mode is selected on the settings page](assets/shot-silent.webp)
 
-**Copilot (副驾驶)** is for working hours. New messages, approvals and so on go to the bot you choose, and it tells you about them in an Orca chat (picture at the top). The plugin sends nothing to DingTalk for it.
+**Copilot** is for working hours. New messages, approvals and so on go to the bot you choose, and it tells you about them in an Orca chat (picture at the top). The plugin sends nothing to DingTalk for it.
 
-**Autopilot (全自动)** is for days off. The bot decides and acts for you, and can reply in your name to direct messages and to @mentions. You have to confirm before it starts, and one click stops it. At most 5 replies an hour go to the same conversation. Messages about money, contracts, staffing or deadlines are not answered; the bot is asked to leave them for you as an item in Orca. The plugin spots these by keywords, so it can miss some.
+**Autopilot** is for days off. The bot decides and acts for you, and can reply in your name to direct messages and to @mentions. You have to confirm before it starts, and one click stops it. At most 5 replies an hour go to the same conversation. Messages about money, contracts, staffing or deadlines are not answered; the bot is asked to leave them for you as an item in Orca. The plugin spots these by keywords in the incoming message, in Chinese and in English whichever language the interface uses, so it can miss some.
 
 ![Autopilot is running; a banner in the panel has a button to switch back](assets/shot-autopilot.webp)
 
@@ -40,13 +40,13 @@ Direct messages, group messages, @mentions, mail, calendar, approvals, to-dos an
 
 ### 4. Create a DingTalk robot by scanning a code
 
-Click Connect (连接) next to a bot and scan the code with DingTalk on your phone. Pick a robot you already have or create a new one. There are no IDs or keys to fill in. Then you and your colleagues can talk to the bot in DingTalk, and send it pictures and files. This part is optional.
+Click Connect next to a bot and scan the code with DingTalk on your phone. Pick a robot you already have or create a new one. There are no IDs or keys to fill in. Then you and your colleagues can talk to the bot in DingTalk, and send it pictures and files. This part is optional.
 
 ![A QR code for connecting a robot is shown in the side panel](assets/shot-robot.webp)
 
 ## Install
 
-**From the Orca community directory** (once the plugin is listed there): find “DingTalk (Unofficial)” and click install.
+**From the Orca community directory** (once the plugin is listed there): find “钉钉 DingTalk（非官方 Unofficial）” and click install.
 
 **From the command line:**
 
@@ -67,14 +67,26 @@ To update: `orca plugin update duoweitree.dingtalk`
 
 ## First use
 
-1. Click DingTalk (钉钉) in the status bar to open the panel.
+1. Click DingTalk in the status bar to open the panel.
 2. If the computer has no `dws` (DingTalk's official command-line tool), the panel shows the version, size, source and location, and asks before downloading it.
 3. Scan the code with DingTalk on your phone to sign in.
 4. Click the button at the bottom left of the panel and choose a mode and a bot.
-5. Optional: click Connect (连接) next to a bot to link a DingTalk robot.
-6. Optional: open More settings (更多设置) → Other settings (其他设置) and install the AI skills.
+5. Optional: click Connect next to a bot to link a DingTalk robot.
+6. Optional: open More settings → Other settings and install the AI skills.
 
 Details and troubleshooting are in the [user guide](docs/使用说明.md) (Chinese).
+
+## Language
+
+The plugin has an English and a Chinese interface. By default it follows the language Orca itself is set to, not the operating system's.
+
+To switch, open More settings → Other settings → 语言 / Language and choose Follow Orca, 中文 or English. The change applies at once, with no restart. That row is written in both languages, so you can find it even when the interface is in the one you do not read.
+
+- What switches: the panel, the settings page, the status bar, error messages, the letters the plugin writes to your bot, and the replies the robot sends to colleagues by itself. Text that was already sent or recorded stays as it was.
+- What does not: the logs (always Chinese), the AI skill files, and your own content such as messages, group names and bot names.
+- Command names in Orca's search box are written in both languages, for example “钉钉：打开面板 / DingTalk: Open panel”.
+- After upgrading from 0.5.0 or earlier, the plugin stays in Chinese until you open the panel once. From then on it follows Orca.
+- On a new install, the status bar uses the operating system's language until you open the panel once.
 
 ## Permissions, privacy and local data
 
@@ -106,9 +118,9 @@ The settings page lists every path. A skill of the same name that is already the
 
 **To remove everything:**
 
-1. In More settings (更多设置) → Accounts and data (账号与数据), delete all settings and records. Tick the box to delete saved personal events too.
+1. In More settings → Accounts and data, delete all settings and records. Tick the box to delete saved personal events too.
 2. Sign out in the panel.
-3. In Other settings (其他设置), remove `dws`.
+3. In Other settings, remove `dws`.
 4. Run `orca plugin uninstall duoweitree.dingtalk`.
 5. Delete the folder `~/.dingtalk-orca`.
 
@@ -117,12 +129,13 @@ Robots you created stay in DingTalk. Delete them in the [DingTalk developer cons
 ## Requirements and known limits
 
 - Orca 1.4.323 or later with at least one bot, and DingTalk on your phone.
-- To sign in, your company must have enabled “CLI data access” (CLI 数据访问权限) in the DingTalk admin console. This is DingTalk's rule for `dws`. If it is off, you can send a request to the admin while signing in.
+- To sign in, your company must have enabled “CLI data access” in the DingTalk admin console (the Chinese console calls it “CLI 数据访问权限”). This is DingTalk's rule for `dws`. If it is off, you can send a request to the admin while signing in.
 - Tested on Linux. Handling of `PATH`, and keeping DingTalk's authorisation page from opening by itself, have not been tried on real Windows or macOS computers.
 - Copilot has been used with one real account, on Linux.
 - Autopilot has only been tested with a simulated DingTalk, never with a real account.
 - Sending pictures and files has only been tested with a simulated DingTalk.
 - Reading who can find the robot in DingTalk, new in 0.5.0, has not been run with a real account.
+- The English interface, new in 0.6.0, has been checked in an isolated Orca with a simulated DingTalk, not with a real account. `dws` itself always runs in Chinese, so text that comes straight from `dws` or DingTalk stays in Chinese.
 - Each signed-in company uses about 200 MB of memory in Copilot and Autopilot.
 - Messages sent to the robot while Orca is closed are not received later.
 

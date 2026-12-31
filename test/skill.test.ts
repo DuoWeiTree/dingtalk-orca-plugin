@@ -7,7 +7,9 @@ import path from 'node:path'
 import { createSkill, MARK, same, SKILL } from '../src/skill'
 import { until } from './box'
 import { pc, say, test } from './events-box'
-import { tmp } from './help'
+import { seen, tmp } from './help'
+import zh from '../src/ui/i18n/zh.js'
+import en from '../src/ui/i18n/en.js'
 const HOME = process.env.HOME!, AG = path.join(HOME, '.agents/skills'), CL = path.join(HOME, '.claude/skills'), BOTH = [AG, CL].map((d) => path.join(d, SKILL)), SRC = path.resolve('skills', SKILL), OTHERS = path.join(AG, 'dingtalk-chat/SKILL.md')
 const fresh = (claude = true): void => { for (const d of ['.agents', '.claude']) rmSync(path.join(HOME, d), { recursive: true, force: true }); if (claude) mkdirSync(CL, { recursive: true }); mkdirSync(path.dirname(OTHERS), { recursive: true }); writeFileSync(OTHERS, '别人的') }
 const there = (p: string): boolean => { try { lstatSync(p); return true } catch { return false } }, links = (): (string | null)[] => BOTH.map((p) => (there(p) ? readlinkSync(p) : null)), kept = (): void => assert.equal(readFileSync(OTHERS, 'utf8'), '别人的')
@@ -23,7 +25,7 @@ const ON = (root: string): void => writeFileSync(path.join(root, 'ai-skill.json'
 const tree = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true, encoding: 'utf8' }).sort() : [])
 test('刚装好：启动、检查、登录着，都不往技能文件夹里写；点「安装」两批一起放，点「移除」只收自己放的', async () => {
   fresh(); const was = [tree(AG), tree(CL)], b = await pc({}, {}, 'new'); await until('检查完', async () => (await b.state()).checkedAt); await b.ask('check.run'); const s = (await b.state()).ai; assert.deepEqual([s.on, s.asked, tree(AG), tree(CL), choice(b.root), b.dws.did('skill')], [false, false, ...was, null, []]); assert.deepEqual(s.where.map((w) => w.dir), [AG, CL]); assert.ok(s.where[0]!.names.includes(SKILL) && s.where[0]!.names.includes('dingtalk-wiki'))
-  const r = await b.ask('ai.set', { install: true }) as { ok: boolean; message: string }; assert.deepEqual(r, { ok: true, message: 'AI 技能已安装' }); assert.equal(choice(b.root), '{"install":true}'); assert.deepEqual(links(), [SRC, SRC]); assert.equal(readFileSync(path.join(MAIL, 'SKILL.md'), 'utf8'), 'dws 的 dingtalk-mail'); assert.ok(there(path.join(CL, 'dingtalk-chat'))); kept(); if (process.platform !== 'win32') for (const f of ['', ...tree(path.join(b.root, 'dws-skills'))]) assert.equal(statSync(path.join(b.root, 'dws-skills', f)).mode & 0o077, 0, f)
+  const r = seen(await b.ask('ai.set', { install: true })) as { ok: boolean; message: string }; assert.deepEqual(r, { ok: true, message: 'AI 技能已安装' }); assert.equal(choice(b.root), '{"install":true}'); assert.deepEqual(links(), [SRC, SRC]); assert.equal(readFileSync(path.join(MAIL, 'SKILL.md'), 'utf8'), 'dws 的 dingtalk-mail'); assert.ok(there(path.join(CL, 'dingtalk-chat'))); kept(); if (process.platform !== 'win32') for (const f of ['', ...tree(path.join(b.root, 'dws-skills'))]) assert.equal(statSync(path.join(b.root, 'dws-skills', f)).mode & 0o077, 0, f)
   const v = (await b.state()).ai; assert.deepEqual([v.on, v.kept, v.bad, v.noDws, v.where[0]!.names], [true, [OTHERS.replace('/SKILL.md', '')], [], false, [SKILL, 'dingtalk-chat', 'dingtalk-mail']]); assert.deepEqual(b.dws.did('skill'), ['skill setup --yes --target agents | direct,zh']); assert.ok(readFileSync(path.join(path.dirname(b.dws.cli), 'state.home'), 'utf8').split(/\s+/).filter(Boolean).every((x) => x.startsWith(b.root))) // dws 只写得到插件自己的文件夹
   assert.ok((await b.ask('ai.set', { install: false }) as { ok: boolean }).ok); assert.equal(choice(b.root), '{"install":false}'); assert.deepEqual([tree(AG), tree(CL)], was); assert.ok(!existsSync(path.join(b.root, 'dws-skills')) && !existsSync(path.join(b.root, 'skill.json'))); const e = (await b.state()).ai; assert.deepEqual([e.on, e.asked], [false, true]); kept()
 })
@@ -34,12 +36,12 @@ test('预先写好 ai-skill.json 的：启动就装；换模式都还在；停�
   await b.start(); await until('又放好了', () => links().every((l) => l === SRC) && there(MAIL)); assert.equal(b.dws.did('skill').length, 1); await b.ask('wipe.all', { agreed: true }); assert.deepEqual([...links(), there(MAIL), choice(b.root)], [null, null, false, null]); await b.stop(); kept()
 })
 test('还没有 dws：先放插件自己的；dws 的技能拿不出来：界面和最近问题里写得到，好了重试就补上', async () => {
-  fresh(); const b = await pc({ badSkill: true }, {}, 'new', ON); const s = await until('说没成', async () => { const x = await b.state(); return x.ai.bad.length && x }); assert.match(s.ai.bad[0]!.why, /技能拿不出来/); assert.equal(s.ai.bad[0]!.path, 'dingtalk-*'); assert.deepEqual(links(), [SRC, SRC]); assert.ok(!there(MAIL)); await until('写进问题', async () => (await b.state()).issues.some((i) => i.source === 'AI 技能' && !i.endAt && /技能拿不出来/.test(i.msg))); assert.match(b.logs(), /从 dws 拿技能失败：.*退出码 2/)
+  fresh(); const b = await pc({ badSkill: true }, {}, 'new', ON); const s = await until('说没成', async () => { const x = seen(await b.state()); return x.ai.bad.length && x }); assert.match(s.ai.bad[0]!.why, /技能拿不出来/); assert.equal(s.ai.bad[0]!.path, 'dingtalk-*'); assert.deepEqual(links(), [SRC, SRC]); assert.ok(!there(MAIL)); await until('写进问题', async () => seen(await b.state()).issues.some((i) => i.source === 'AI 技能' && !i.endAt && /技能拿不出来/.test(i.msg))); assert.match(b.logs(), /从 dws 拿技能失败：.*退出码 2/)
   b.dws.set({ badSkill: false }); await b.ask('ai.set', { install: true }); assert.ok(there(MAIL)); assert.deepEqual((await b.state()).ai.bad, []); await b.close()
   fresh(); const c = await pc({}, {}, 'new'), cfg = path.join(c.root, 'config.json'), was = readFileSync(cfg, 'utf8'); writeFileSync(cfg, was.replace(JSON.stringify(c.dws.cli), JSON.stringify('/没有/dws'))); await c.ask('ai.set', { install: true }); const v = (await c.state()).ai; assert.deepEqual([v.on, v.noDws, v.bad], [true, true, []]); assert.deepEqual(links(), [SRC, SRC]); assert.ok(!there(MAIL)); writeFileSync(cfg, was); await c.ask('check.run'); await until('有了 dws 就补上', () => there(MAIL))
 })
 test('ai-skill.json 读不懂：按没装处理，说得出来', async () => {
-  fresh(); const b = await pc({}, {}, 'new', (r) => writeFileSync(path.join(r, 'ai-skill.json'), '{"install": "yes"}')); await until('说读不懂', async () => (await b.state()).issues.some((i) => /ai-skill\.json/.test(i.msg))); assert.deepEqual(links(), [null, null]); assert.match(b.logs(), /按没装处理：.*没有写 install/); assert.equal(choice(b.root), '{"install": "yes"}')
+  fresh(); const b = await pc({}, {}, 'new', (r) => writeFileSync(path.join(r, 'ai-skill.json'), '{"install": "yes"}')); await until('说读不懂', async () => seen(await b.state()).issues.some((i) => /ai-skill\.json/.test(i.msg))); assert.deepEqual(links(), [null, null]); assert.match(b.logs(), /按没装处理：.*没有写 install/); assert.equal(choice(b.root), '{"install": "yes"}')
 })
 test('放好以后被人改过的不收：留成一份真的文件夹，以后也不再动它；没改的照收；上次被强行结束的也认得出', async () => {
   fresh(); const b = await pc({}, {}, 'new', ON), F = path.join(MAIL, 'SKILL.md'); await until('放好了', () => there(MAIL) && links().every(Boolean)); await until('弄完', async () => !(await b.state()).ai.busy); writeFileSync(F, '我改过'); writeFileSync(path.join(CL, 'dingtalk-chat/我加的.md'), 'x'); await b.stop()
@@ -80,6 +82,14 @@ test('Windows 上读回来的位置：带前缀、末尾有斜杠、大小写不
 test('技能的内容：短，每个文件都有记号，写到的细节文件都在，不提哪台电脑', () => {
   const all = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.md')); assert.deepEqual(all.sort(), ['SKILL.md', 'docs/letters.md', 'docs/query.md'].map((f) => path.normalize(f))); for (const f of all) assert.ok(readFileSync(path.join(SRC, f), 'utf8').includes(MARK), f)
   const t = readFileSync(path.join(SRC, 'SKILL.md'), 'utf8'); assert.ok(t.length < 2600, String(t.length)); for (const m of t.matchAll(/\]\((.+?)\)/g)) assert.ok(existsSync(path.join(SRC, m[1]!)), m[1]); assert.match(t, new RegExp(`^---\nname: ${SKILL}\ndescription: [^\n:]+\n---\n`)); return Promise.resolve()
+})
+test('技能里写的中英文开头和说法，和信里真的用的一样（技能文件不翻译，靠这张对照表认英文的信）', () => {
+  const doc = readFileSync(path.join(SRC, 'docs/letters.md'), 'utf8'), skill = readFileSync(path.join(SRC, 'SKILL.md'), 'utf8'), all = Object.values(en as Record<string, string>).join('\n')
+  for (const k of ['letter.head.message', 'letter.head.reminder', 'news.head']) for (const l of [zh, en] as Record<string, string>[]) { assert.ok(doc.includes(l[k]!), l[k]); assert.ok(skill.includes(l[k]!), l[k]) }
+  // 对照表里英文那一列：每一句，英文的信里都真的有
+  const cells = [...doc.matchAll(/^\| .+? \| (.+?) \|$/gm)].map((m) => m[1]!).filter((x) => /^[\x20-\x7e、]+$/.test(x)); assert.ok(cells.length >= 8, String(cells.length))
+  for (const cell of cells) for (const p of cell.split('、')) assert.ok(all.includes(p), `英文的信里没有「${p}」`)
+  return Promise.resolve()
 })
 test('插件原地换了版本：技能的源文件跟着变，不算被人改过，照收；清单没变只改了技能的，还是留给他', () => {
   for (const newer of [true, false]) {

@@ -1,21 +1,25 @@
 // 面板和本机网页画出来的样子：每种情况都有话说，别人起的名字进不了网页代码，还没做的功能如实写「还没有」。
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
-import { NO_AI } from '../src/ai'
-import { overall, type Health, type Personal } from '../src/checks'
-import { NOTHING, type Halt } from '../src/events'
+import { NO_AI as RAW_NO_AI } from '../src/ai'
+import { overall, type Health as RawHealth, type Personal } from '../src/checks'
+import { NOTHING as RAW_NOTHING, type Halt } from '../src/events'
 import { DEFAULTS, FIELDS } from '../src/fields'
-import type { Issue } from '../src/issues'
-import type { BotRow, Company, Connection, EventRow, Scan, State, Traffic } from '../src/protocol'
+import type { Issue as RawIssue } from '../src/issues'
+import type * as Raw from '../src/protocol'
 import { qrPath } from '../src/qr'
 import { bare, panel } from '../src/ui/panel-view.js'
 import { gone, page, wipeAsk } from '../src/ui/web-view.js'
-import { SCAN_URL } from './help'
+import { SCAN_URL, seen } from './help'
+// 界面看到的是照语言写成字以后的样子（Shown）：这里的假数据直接写中文，和面板收到以后一样。后台给的「哪一句加参数」用 seen() 写成中文再比。
+type Shown<T> = Raw.Shown<T>
+type Health = Shown<RawHealth>; type Issue = Shown<RawIssue>; type BotRow = Shown<Raw.BotRow>; type Company = Shown<Raw.Company>; type Connection = Shown<Raw.Connection>; type EventRow = Shown<Raw.EventRow>; type Scan = Shown<Raw.Scan>; type State = Shown<Raw.State>; type Traffic = Shown<Raw.Traffic>
+const NOTHING = seen(RAW_NOTHING), NO_AI = seen(RAW_NO_AI)
 const NOW = Date.now(), H = (o: Partial<Health> = {}): Health => ({ tone: 'success', word: '已连接', detail: '收发正常', how: '', act: '', ...o }), LOST = H({ tone: 'danger', word: '需重连', detail: '钉钉里的机器人已被删除或重置', act: 'reconnect' })
 const T = (o: Partial<Traffic> = {}): Traffic => ({ since: NOW - 3600000, lastAt: 0, downSince: 0, downTimes: 0, downSeconds: 0, waiting: 0, waitingSince: 0, trouble: null, code: null, strangers: [], ...o })
 const C = (o: Partial<Connection> = {}): Connection => ({ id: 'x1', robotName: '小甲助手', named: true, robotId: 'robot-id-full', health: H(), ownerName: '甲', files: 'list', list: [], live: T(), reach: null, ...o })
 const R = (o: Partial<BotRow> = {}): BotRow => ({ botId: 'b1', botName: '小甲', paused: false, gone: false, foundAt: 0, connection: null, ...o }), LINKED = R({ connection: C() }), TWO = [LINKED, R({ botId: 'b2', botName: '小乙' })]
-const S = (o: Partial<State> = {}): State => ({ checking: false, checkedAt: 1, overall: { text: '', tone: 'warning', tip: '' }, problems: [], canKeep: true, rows: TWO, scan: null, view: { at: 'list' }, login: { checked: true, who: null, all: [], step: null }, issues: [], companies: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], ai: NO_AI, tool: { mine: null, old: null, ask: false }, options: { ...DEFAULTS }, root: '/r', version: '9.8.7', ...o })
+const S = (o: Partial<State> = {}): State => ({ checking: false, checkedAt: 1, overall: { text: '', tone: 'warning', tip: '' }, problems: [], canKeep: true, rows: TWO, scan: null, view: { at: 'list' }, login: { checked: true, who: null, all: [], step: null }, issues: [], companies: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], ai: NO_AI, tool: { mine: null, old: null, ask: false }, options: { ...DEFAULTS }, root: '/r', version: '9.8.7', lang: 'zh', language: 'auto', ...o })
 const SCAN = (o: Partial<Scan> = {}): Scan => ({ n: 1, botId: 'b2', botName: '小乙', status: 'WAITING', qr: qrPath(SCAN_URL), expiresAt: NOW + 600000, message: '', note: '', ...o })
 const I = (o: Partial<Issue> = {}): Issue => ({ key: 'k', source: '小甲', level: 'danger', badge: '需重连', msg: '钉钉里的机器人已被删除', act: 'reconnect', botId: 'b1', id: 'x1', at: NOW, endAt: 0, ...o })
 const P = (s: Partial<State> = {}, ui = {}) => String(panel(S(s), { drawer: false, open: '', asking: '', busy: '', menu: '', modes: false, sure: false, ack: false, pick: '', of: '', redo: '', ...ui }, NOW))
@@ -123,13 +127,13 @@ test('三种模式：全自动开着一直有一条，能一下切回；停了�
   const dead = { ...AUTO, events: E({ dm: { status: 'failed', on: true, why: '连不上钉钉，会自动再试' } }) }; for (const t of [P(dead, { modes: true }), W(dead, { tab: 'events' })]) { has(t, '全自动已暂停', '1 项'); not(t, '全自动运行中') }
 })
 test('设置网页：快的一档写清是私聊、@我的、审批、会议，默认 15 秒；慢的一档写清是日历、待办、邮件、没 @ 的群消息，默认 5 分钟', () => {
-  const fields = (['urgentSeconds', 'slowMinutes'] as const).map((key) => { const { label, note, unit, def } = FIELDS[key]; return { key, label, note, unit: unit!, def, min: 1, max: 600 } }), p = String(page(S({}), fields, { tab: 'preferences', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '', cutting: '' }, NOW)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+  const fields = (['urgentSeconds', 'slowMinutes'] as const).map((key) => { const { label, note, unit, def } = seen(FIELDS[key]); return { key, label, note, unit: unit!, def, min: 1, max: 600 } }), p = String(page(S({}), fields, { tab: 'preferences', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '', cutting: '' }, NOW)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
   assert.match(p, /私聊、@我的、审批、会议，停几秒交给 bot 默认 15 秒/); assert.match(p, /日历、待办、邮件、没 @ 的群消息，攒几分钟一起交 默认 5 分钟/)
 })
 test('状态栏：只报最要紧的一种，都在 16 个字以内；颜色的意思提示里也说到', () => {
-  const p = (o: Partial<Personal> = {}): Personal => ({ in: true, mode: 'off', halt: null, bot: '客服小助手一号', failed: 0, dead: false, ...o }), h = (tone: Health['tone'] = 'success') => ({ ...H({ tone, word: '重连中' }), bot: '小甲' }), halt = (why: Halt['why'], mode: 'copilot' | 'auto'): Halt => ({ why, mode, name: '小甲', n: 4 }), O = (x: Partial<Personal>, all: ReturnType<typeof h>[] = []) => { const o = overall([], all, p(x)); assert.ok([...o.text].length <= 16, o.text); assert.match(o.tip, /^钉钉：/); return [o.tone, o.text] }
+  const p = (o: Partial<Personal> = {}): Personal => ({ in: true, mode: 'off', halt: null, bot: '客服小助手一号', failed: 0, dead: false, ...o }), h = (tone: Health['tone'] = 'success') => ({ ...H({ tone, word: '重连中' }), bot: '小甲' }), halt = (why: Halt['why'], mode: 'copilot' | 'auto'): Halt => ({ why, mode, name: '小甲', n: 4 }), O = (x: Partial<Personal>, all: ReturnType<typeof h>[] = []) => { const o = seen(overall([], all, p(x))); assert.ok([...o.text].length <= 16, o.text); assert.match(o.tip, /^钉钉：/); return [o.tone, o.text] }
   assert.deepEqual(O({ in: false }), ['neutral', '钉钉：未登录']); assert.deepEqual(O({}), ['neutral', '钉钉：已登录']); assert.deepEqual(O({}, [h(), h()]), ['neutral', '钉钉：连着 2 个']); assert.deepEqual(O({ mode: 'copilot' }, [h(), h()]), ['neutral', '钉钉：副驾驶 · 连着 2 个']); assert.deepEqual(O({ mode: 'copilot', failed: 4 }), ['danger', '钉钉：副驾驶·4项失败']); assert.deepEqual(O({ mode: 'auto' }, [h()]), ['warning', '钉钉：全自动（客服小助手…）'])
-  assert.deepEqual(O({ halt: halt('choose', 'copilot') }), ['warning', '钉钉：待选 bot']); assert.deepEqual(O({ halt: halt('gone', 'copilot') }), ['danger', '钉钉：个人事件已暂停']); assert.deepEqual(O({ mode: 'auto', halt: halt('paused', 'auto') }, [h('danger')]), ['danger', '钉钉：全自动已暂停']); assert.deepEqual(O({ mode: 'auto', dead: true, failed: 8 }), ['danger', '钉钉：全自动已暂停']); assert.deepEqual(O({ mode: 'auto' }, [h('danger')]), ['danger', '钉钉：1 处要处理']); assert.deepEqual(O({}, [h('warning')]), ['warning', '钉钉：有 1 处要看看']); assert.match(overall([], [h('warning')], p({ mode: 'auto' })).tip, /代你处理消息.*小甲：重连中/)
+  assert.deepEqual(O({ halt: halt('choose', 'copilot') }), ['warning', '钉钉：待选 bot']); assert.deepEqual(O({ halt: halt('gone', 'copilot') }), ['danger', '钉钉：个人事件已暂停']); assert.deepEqual(O({ mode: 'auto', halt: halt('paused', 'auto') }, [h('danger')]), ['danger', '钉钉：全自动已暂停']); assert.deepEqual(O({ mode: 'auto', dead: true, failed: 8 }), ['danger', '钉钉：全自动已暂停']); assert.deepEqual(O({ mode: 'auto' }, [h('danger')]), ['danger', '钉钉：1 处要处理']); assert.deepEqual(O({}, [h('warning')]), ['warning', '钉钉：有 1 处要看看']); assert.match(seen(overall([], [h('warning')], p({ mode: 'auto' }))).tip, /代你处理消息.*小甲：重连中/)
 })
 const VERSION = (v: string): string => `<span class="plugin-version tabular">v${v}</span>`, NAMED = (v: string): string => `<span class="plugin-name">钉钉</span>${VERSION(v)}`, count = (t: string, w: string): number => t.split(w).length - 1
 test('看得出是哪一版：面板每一屏的顶上、网页每一页的页头都写着，只写一处，紧跟在插件名后面；没读到写「v?」', () => {

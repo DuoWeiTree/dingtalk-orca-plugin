@@ -4,10 +4,11 @@ import { linkSync, truncateSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { missing, sortOf } from '../src/dingtalk/api'
 import { markOf, pickFile, takeFiles } from '../src/outbox'
+import { inZh } from '../src/text'
 import { box, folder, mark, OWNER, quiet, test, until } from './box'
 import { answer, tmp } from './help'
 plain('哪些能发：先解开链接再判断；外面的、自己的设置和笔记、隐藏的、硬链接、不支持的、空的、太大的都不发', async () => {
-  const dir = tmp(), f = folder(dir), pick = async (x: string) => { const r = await pickFile(f, x); return r.ok ? `发 ${r.rel} ${r.data}` : r.why }
+  const dir = tmp(), f = folder(dir), pick = async (x: string) => { const r = await pickFile(f, x); return r.ok ? `发 ${r.rel} ${r.data}` : inZh(r.why) }
   assert.equal(await pick('out/图.png'), `发 ${path.join('out', '图.png')} PNG`); assert.equal(await pick(path.join(f, 'out/表.xlsx')), `发 ${path.join('out', '表.xlsx')} XLSX`); assert.match(await pick('out/same.xlsx'), /^发 .*表\.xlsx/) // 链接指向里面的，可以
   for (const x of ['../secret.pdf', 'out/../../secret.pdf', path.join(dir, 'secret.pdf'), 'out/link.pdf', 'out/up/secret.pdf', '/etc/passwd', '../没有这个.pdf', '~/x.pdf', '.', '..']) assert.match(await pick(x), /不在这个 bot 自己的文件夹里/, x)
   for (const x of ['SOUL.md', 'bot.json', 'memory/a.pdf', 'out/note.pdf', 'skills/b.zip', '.claude/c.pdf']) assert.match(await pick(x), /自己的设置或笔记/, x)
