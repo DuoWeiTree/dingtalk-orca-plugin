@@ -1,6 +1,6 @@
 // 本机网页：每秒问一次后台有没有变化，把点的按钮告诉后台。通行证只留在这个标签页里。
-import { arrows, copy, draw, EVENTS, html, modeOf, tips, toast, unpick } from './common.js'
-import { chosen, page, TABS, wipeAsk } from './web-view.js'
+import { arrows, copy, draw, EVENTS, modeOf, tips, toast, unpick } from './common.js'
+import { chosen, gone, page, TABS, wipeAsk } from './web-view.js'
 /** @import { FieldView, State, WebActions, Actions, Done } from '../protocol' */
 /** @import { Ui } from './web-view.js' */
 const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id)), app = $('app'), dialog = /** @type {HTMLDialogElement} */ ($('wipe'))
@@ -8,13 +8,15 @@ const dark = matchMedia('(prefers-color-scheme: dark)'), paint = () => document.
 let state = /** @type {State | null} */ (null), fields = /** @type {FieldView[]} */ ([]), version = -1, over = false, wiping = false
 /** 还没确认的改动：换一页就作废。 */
 const NOTYET = { sure: false, ack: false, pick: '' }
-let ui = /** @type {Ui} */ ({ tab: 'connections', bot: '', want: '', agreed: false, manual: false, eye: false, leaving: false, filter: 'all', dirty: false, of: '', ...NOTYET })
+let ui = /** @type {Ui} */ ({ tab: 'connections', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, of: '', ...NOTYET })
 const show = () => { if (state && !over) { draw(app, page(state, fields, ui)); if (dialog.open) draw(dialog, wipeAsk(state, wiping)) } }
 const change = (/** @type {Partial<Ui>} */ x) => { ui = { ...ui, ...x }; show() }
 /** 后台没了，或者通行证作废了：Orca 关过、插件重启过。这一页没法再用，要重新打开。 */
-function end(/** @type {string} */ why) { if (over) return; over = true; console.error(why); if (dialog.open) dialog.close(); draw(document.body, html`<div class="gone">请从 Orca 的钉钉面板重新打开</div>`) }
+function end(/** @type {string} */ why) { if (over) return; over = true; console.error(why); if (dialog.open) dialog.close(); draw(document.body, gone(told)) }
+/** 后台每次回应都带着自己是哪一版。没拿到过就是空的，写「v?」。 */
+let told = ''
 /** @param {string} at @param {RequestInit} o */
-const call = (at, o = {}) => fetch(at, { ...o, headers: { 'x-pass': sessionStorage.getItem('pass') ?? '' } })
+const call = async (at, o = {}) => { const r = await fetch(at, { ...o, headers: { 'x-pass': sessionStorage.getItem('pass') ?? '' } }); told = r.headers.get('x-version') ?? told; return r }
 /** 告诉后台做一件事，做完马上刷新，把结果说出来。
  * @template {keyof (WebActions & Actions)} K @param {K} name @param {unknown} input @returns {Promise<Done>} */
 async function act(name, input = {}) {
@@ -35,22 +37,13 @@ function settled() {
 const input = (/** @type {string} */ find) => /** @type {HTMLInputElement | null} */ (document.querySelector(find)), prefs = () => /** @type {HTMLInputElement[]} */ (Array.from(document.querySelectorAll('[data-in=pref]')))
 /** 存好以后，把填过的框换成存下的值。 */
 const refill = () => { for (const i of prefs()) i.value = String(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (state?.options ?? {}))[i.dataset.pref ?? '']) }
-const save = (/** @type {object} */ x) => { const c = state && chosen(state, ui)?.connection; return c ? act('connection.save', { id: c.id, ...x }) : Promise.resolve({ ok: false, message: '' }) }
 /** @type {Record<string, (d: DOMStringMap, el: HTMLElement) => unknown>} */
 const acts = {
   copy: (d, el) => copy(d.text ?? '', el),
-  tab: (d) => change({ tab: d.id ?? '', want: '', agreed: false, dirty: false, leaving: false, ...NOTYET }),
-  bot: (d) => change({ tab: 'connections', bot: d.id ?? '', want: '', agreed: false }),
-  who: async (d) => {
-    const c = state && chosen(state, ui)?.connection, rank = ['owner', 'list', 'everyone'], to = d.v ?? ''; if (!c) return
-    if (to === c.who) return change({ want: '', agreed: false })
-    if (rank.indexOf(to) > rank.indexOf(c.who)) return change({ want: to, agreed: false }) // 放宽：先确认
-    await save({ who: to }); change({ want: '', agreed: false })
-  },
-  widen: async (d) => { const r = await act('connection.save', { id: d.c, who: d.v, agreed: ui.agreed }); if (r.ok) change({ want: '', agreed: false }) },
-  outside: (d) => save({ outside: d.v }), files: (d) => save({ files: d.v }),
-  reply: async (d) => { const i = input('[data-in=reply]'); if (!i) return; const r = await act('connection.save', { id: d.c, reply: i.value }), c = state && chosen(state, ui)?.connection; if (r.ok && c) i.value = c.reply },
-  'person-in': (d) => act('person.add', { id: d.c, key: d.id }), 'person-out': (d) => act('person.remove', { id: d.c, key: d.id }), code: (d) => act('owner.code', { id: d.c }),
+  tab: (d) => change({ tab: d.id ?? '', dirty: false, leaving: false, ...NOTYET }),
+  bot: (d) => change({ tab: 'connections', bot: d.id ?? '' }),
+  files: (d) => { const c = state && chosen(state, ui)?.connection; return c && act('connection.save', { id: c.id, files: d.v }) },
+  'person-in': (d) => act('person.add', { id: d.c, key: d.id }), 'person-out': (d) => act('person.remove', { id: d.c, key: d.id }), code: (d) => act('owner.code', { id: d.c }), reach: (d) => act('reach.read', { id: d.c }),
   manual: () => change({ manual: !ui.manual, eye: false }), eye: () => change({ eye: !ui.eye }),
   join: async () => { const [bot, id, key] = ['#m-bot', '#m-id', '#m-key'].map(input); if (!bot || !id || !key) return; const r = await act('connect.manual', { botId: bot.value, clientId: id.value, clientSecret: key.value }); if (r.ok) { const b = bot.value; id.value = key.value = ''; change({ manual: false, eye: false, bot: b }) } },
   spare: async (d) => { const bot = input('#m-bot'); if (!bot) return; const b = bot.value, r = await act('connect.spare', { botId: b, id: d.id }); if (r.ok) change({ manual: false, bot: b }) },
@@ -64,7 +57,7 @@ const acts = {
   leave: (d) => change(d.id ? { leaving: true, of: d.id } : { leaving: !ui.leaving }), 'login-out': async (d) => { await act('login.out', d.id ? { key: d.id } : {}); change({ leaving: false }) },
   prefer: (d) => act('login.prefer', { key: d.id }), see: (d) => change({ of: d.id ?? '' }), watch: (d) => act('company.watch', { key: d.id, on: d.v === 'on' }), 'company-retry': (d) => act('company.retry', { key: d.id }),
   wipe: () => { if (!state) return; wiping = false; draw(dialog, ''); draw(dialog, wipeAsk(state, false)); dialog.showModal() },
-  'wipe-no': () => dialog.close(), 'wipe-yes': async () => { const r = await act('wipe.all', { agreed: wiping, personal: input('#wipe-personal')?.checked ?? false }); dialog.close(); if (r.ok) change({ bot: '', want: '', manual: false }) }
+  'wipe-no': () => dialog.close(), 'wipe-yes': async () => { const r = await act('wipe.all', { agreed: wiping, personal: input('#wipe-personal')?.checked ?? false }); dialog.close(); if (r.ok) change({ bot: '', manual: false }) }
 }
 const failed = (/** @type {unknown} */ e) => { console.error(e); toast(`没做成：${e instanceof Error ? e.message : String(e)}`) }
 let running = false
@@ -76,7 +69,7 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('input', (e) => {
   const i = e.target; if (!(i instanceof HTMLInputElement)) return
   if (i.dataset.in === 'ack') return change({ ack: i.checked })
-  if (i.dataset.in === 'agreed') change({ agreed: i.checked }); else if (i.dataset.in === 'wipe') { wiping = i.checked; show() } else if (i.dataset.in === 'pref' && !ui.dirty) change({ dirty: true })
+  if (i.dataset.in === 'wipe') { wiping = i.checked; show() } else if (i.dataset.in === 'pref' && !ui.dirty) change({ dirty: true })
 })
 document.addEventListener('change', (e) => {
   const i = e.target; if (!(i instanceof HTMLSelectElement)) return
@@ -92,3 +85,4 @@ history.replaceState(null, '', '/') // 口令用过就作废，也不留在地�
 ui = { ...ui, tab: TABS.includes(tab) ? tab : 'connections', bot: q.get('bot') ?? '' }
 if (key) { const r = await fetch('/login', { method: 'POST', body: key }); if (r.ok) sessionStorage.setItem('pass', await r.text()); else console.error('口令没通过', r.status) }
 await tick()
+if (!over) act('reach.read').catch(failed) // 打开设置时，去看一次钉钉里谁能搜到机器人

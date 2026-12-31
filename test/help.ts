@@ -32,7 +32,7 @@ export async function browse(request: Request, where = {}) {
   const get = (at: string, o: RequestInit = {}) => fetch(url.origin + at, { ...o, headers: { 'x-pass': pass, ...o.headers } })
   return { url, q, pass, get, act: async (n: string, i: unknown = {}) => { const x = await get(`/api/${n}`, { method: 'POST', body: JSON.stringify(i) }); if (!x.ok) throw new Error(`${n}：HTTP ${x.status} ${await x.text()}`); return await x.json() as { ok: boolean; message: string } } }
 }
-const ON_WEB = /^(connect\.(manual|spare)|connection\.save|person\.|owner\.|issues\.|options\.|wipe\.|event\.)/
+const ON_WEB = /^(connect\.(manual|spare)|connection\.save|person\.|owner\.|issues\.|options\.|wipe\.|event\.|reach\.)/
 /** 只有网页能做的走网页，别的走面板。 */
 export const asker = (request: () => Request) => async (n: string, i?: unknown): Promise<unknown> => (ON_WEB.test(n) ? (await browse(request())).act(n, i) : request()(n, i))
 export const SECRET = 'fake-secret-for-tests-only', CLIENT = 'fake-client-id'

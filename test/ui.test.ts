@@ -8,18 +8,18 @@ import type { Issue } from '../src/issues'
 import type { BotRow, Company, Connection, EventRow, Scan, State, Traffic } from '../src/protocol'
 import { qrPath } from '../src/qr'
 import { bare, panel } from '../src/ui/panel-view.js'
-import { page, wipeAsk } from '../src/ui/web-view.js'
+import { gone, page, wipeAsk } from '../src/ui/web-view.js'
 import { SCAN_URL } from './help'
 const NOW = Date.now(), H = (o: Partial<Health> = {}): Health => ({ tone: 'success', word: '已连接', detail: '收发正常', how: '', act: '', ...o }), LOST = H({ tone: 'danger', word: '需重连', detail: '钉钉里的机器人已被删除或重置', act: 'reconnect' })
 const T = (o: Partial<Traffic> = {}): Traffic => ({ since: NOW - 3600000, lastAt: 0, downSince: 0, downTimes: 0, downSeconds: 0, waiting: 0, waitingSince: 0, trouble: null, code: null, strangers: [], ...o })
-const C = (o: Partial<Connection> = {}): Connection => ({ id: 'x1', robotName: '小甲助手', named: true, robotId: 'robot-id-full', health: H(), ownerName: '甲', confirmed: true, who: 'owner', files: 'list', list: [], outside: 'reply', reply: '不在范围内', live: T(), ...o })
+const C = (o: Partial<Connection> = {}): Connection => ({ id: 'x1', robotName: '小甲助手', named: true, robotId: 'robot-id-full', health: H(), ownerName: '甲', files: 'list', list: [], live: T(), reach: null, ...o })
 const R = (o: Partial<BotRow> = {}): BotRow => ({ botId: 'b1', botName: '小甲', paused: false, gone: false, foundAt: 0, connection: null, ...o }), LINKED = R({ connection: C() }), TWO = [LINKED, R({ botId: 'b2', botName: '小乙' })]
 const S = (o: Partial<State> = {}): State => ({ checking: false, checkedAt: 1, overall: { text: '', tone: 'warning', tip: '' }, problems: [], canKeep: true, rows: TWO, scan: null, view: { at: 'list' }, login: { checked: true, who: null, all: [], step: null }, issues: [], companies: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], options: { ...DEFAULTS }, root: '/r', version: '9.8.7', ...o })
 const SCAN = (o: Partial<Scan> = {}): Scan => ({ n: 1, botId: 'b2', botName: '小乙', status: 'WAITING', qr: qrPath(SCAN_URL), expiresAt: NOW + 600000, message: '', note: '', ...o })
 const I = (o: Partial<Issue> = {}): Issue => ({ key: 'k', source: '小甲', level: 'danger', badge: '需重连', msg: '钉钉里的机器人已被删除', act: 'reconnect', botId: 'b1', id: 'x1', at: NOW, endAt: 0, ...o })
 const P = (s: Partial<State> = {}, ui = {}) => String(panel(S(s), { drawer: false, open: '', asking: '', busy: '', menu: '', modes: false, sure: false, ack: false, pick: '', of: '', redo: '', ...ui }, NOW))
 const FIELD = [{ key: 'holdSeconds', label: '话没说完时，最多等多久', note: '说明', unit: '秒', def: 60, min: 10, max: 600 }]
-const W = (s: Partial<State> = {}, ui = {}) => String(page(S(s), FIELD, { tab: 'connections', bot: '', want: '', agreed: false, manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '', ...ui }, NOW))
+const W = (s: Partial<State> = {}, ui = {}) => String(page(S(s), FIELD, { tab: 'connections', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '', ...ui }, NOW))
 const has = (t: string, ...w: string[]) => { for (const x of w) assert.ok(t.includes(x), `少了：${x}`) }, not = (t: string, ...w: string[]) => { for (const x of w) assert.ok(!t.includes(x), `多了：${x}`) }
 const JARGON = /Client ID|Client Secret|AppKey|AppSecret|Stream|MCP|mcp|工具/
 /** 这个按钮能不能点。 */
@@ -76,13 +76,13 @@ test('网页：几家时有「接收提醒的公司」，每家一个开关；�
   const a = { tab: 'account' }, w = W(M2({ expired: true, state: 'stopped' }), a); has(w, '已登录的钉钉公司', '登录另一家公司', '登录过期', '设为默认', '只退出这家'); not(w, 'login-out', '本机 bot 共用', ' style='); has(W(M2(), { ...a, leaving: true, of: 'c2:u2' }), '退出「乙公司」？', 'data-act="login-out" data-id="c2:u2"'); const evil = '<img src=x>'; for (const h of [P(M2({ org: evil, name: evil, why: evil, state: 'stopped' }), { menu: 'ask', of: 'c1:u1' }), W(M2({ org: evil, name: evil, why: evil, state: 'stopped' }), e), W(M2({ org: evil, name: evil }), { ...a, leaving: true, of: 'c1:u1' })]) not(h, '<img')
 })
 test('别人起的名字、发来的话里有网页代码：只当文字显示', () => {
-  const x = '<img src=x onerror="a()">\'&', c = C({ robotName: x, robotId: x, ownerName: '', who: 'list', reply: x, list: [{ key: x, name: x }], health: { ...LOST, detail: x }, live: T({ strangers: [{ key: x, name: x, at: 1 }], code: { code: x, until: NOW } }) }), s: Partial<State> = { rows: [R({ botName: x, connection: c })], issues: [I({ source: x, msg: x, key: x })], spare: [{ id: x, robotName: x }], root: x }
+  const x = '<img src=x onerror="a()">\'&', c = C({ robotName: x, robotId: x, ownerName: '', list: [{ key: x, name: x }], health: { ...LOST, detail: x }, live: T({ strangers: [{ key: x, name: x, at: 1 }], code: { code: x, until: NOW } }) }), s: Partial<State> = { rows: [R({ botName: x, connection: c })], issues: [I({ source: x, msg: x, key: x })], spare: [{ id: x, robotName: x }], root: x }
   const all = [P(s, { drawer: true, open: 'x1' }), P({ ...s, view: { at: 'connect', botId: 'b1' }, scan: SCAN({ botId: 'b1', botName: x, status: 'ERROR', message: x }) }), ...['connections', 'issues', 'account'].map((tab) => W(s, { tab, manual: true })), String(wipeAsk(S(s), false))]; for (const t of all) { not(t, '<img', 'onerror="'); assert.ok(!/undefined|\[object|NaN|null/.test(t), t.match(/.{30}(undefined|\[object|NaN|null).{10}/)?.[0]) }
 })
-test('网页的连接页：情况、复制、三种范围；放宽要先勾；名单能加能去；没有内联样式（会被挡掉）', () => {
-  const t = W(); has(t, '机器人连接', '持续连通', '1 小时', '只有主人', '名单外的人来找时', '谁可以让它发文件', '只能发这个 bot 自己文件夹里的文件', 'aria-checked="false"', 'aria-expanded="false"'); not(t, '前请确认', '已在名单里'); assert.ok(!JARGON.test(t))
-  const w = W({}, { want: 'everyone' }); has(w, '放宽为「所有人」前请确认', '同事有可能通过它看到你本人的消息', '我了解这个风险'); assert.ok(off(w, 'widen')); assert.ok(!off(W({}, { want: 'everyone', agreed: true }), 'widen')); not(w, '名单外的人来找时'); has(W({ rows: [R({ connection: C({ who: 'everyone', confirmed: false }) })] }), '放宽为「所有人」前请确认')
-  const l = W({ rows: [R({ connection: C({ who: 'list', list: [{ key: 'k1', name: '乙' }], live: T({ strangers: [{ key: 'k2', name: '丙', at: 1 }, { key: 'k1', name: '乙', at: 1 }] }) }) })] }); has(l, '1 人', '移除', '加入'); assert.equal(l.split('data-act="person-in"').length, 2); has(W({ rows: [R({ connection: C({ who: 'list' }) })] }), '名单还是空的', '最近没有其他人找过它')
+test('网页的连接页：情况、复制、谁可以让它发文件；选了名单才列名单，能加能去；没有「谁可以找它」；没有内联样式（会被挡掉）', () => {
+  const t = W(); has(t, '机器人连接', '持续连通', '1 小时', '谁可以让它发文件', '只能发这个 bot 自己文件夹里的文件', 'aria-checked="false"', 'aria-expanded="false"', '名单还是空的', '最近没有其他人找过它'); assert.ok(!JARGON.test(t)); const o = W({ rows: [R({ connection: C({ files: 'owner' }) })] }); has(o, '谁可以让它发文件'); not(o, '已在名单里', '最近来找过它的人')
+  for (const x of [t, o, P(), P({ issues: [I()] }, { drawer: true, open: 'x1' })]) not(x, '谁可以找它', '所有人', '名单外的人来找时', '前请确认', '我了解这个风险', 'data-act="who"', 'data-act="widen"', 'data-act="outside"', '要确认'); not(P(), '只有主人')
+  const l = W({ rows: [R({ connection: C({ list: [{ key: 'k1', name: '乙' }], live: T({ strangers: [{ key: 'k2', name: '丙', at: 1 }, { key: 'k1', name: '乙', at: 1 }] }) }) })] }); has(l, '1 人', '移除', '加入'); assert.equal(l.split('data-act="person-in"').length, 2); assert.ok(l.indexOf('data-key="files"') < l.indexOf('data-key="people"'))
   has(W({ rows: [R({ connection: C({ ownerName: '' }) })] }), '还不知道谁是主人', '给我口令'); has(W({ rows: [R({ connection: C({ ownerName: '', live: T({ code: { code: '绑定-ABCD', until: NOW } }) }) })] }), '绑定-ABCD', '换一句')
   const m = W({ spare: [{ id: 'x9', robotName: '旧机器人' }] }, { manual: true }); has(m, '机器人 ID', '密钥', 'type="password"', 'data-tip="显示"', '用以前存好的「旧机器人」', '<option value="b2">'); not(m, '<option value="b1">'); has(W({ rows: [] }), '还没有连上的机器人')
   for (const tab of ['connections', 'events', 'preferences', 'issues', 'account']) assert.ok(!/ style=| on\w+=/.test(W({ issues: [I()] }, { tab, manual: true })))
@@ -122,7 +122,7 @@ test('三种模式：全自动开着一直有一条，能一下切回；停了�
   const dead = { ...AUTO, events: E({ dm: { status: 'failed', on: true, why: '连不上钉钉，会自动再试' } }) }; for (const t of [P(dead, { modes: true }), W(dead, { tab: 'events' })]) { has(t, '全自动已暂停', '1 项'); not(t, '全自动运行中') }
 })
 test('设置网页：快的一档写清是私聊、@我的、审批、会议，默认 15 秒；慢的一档写清是日历、待办、邮件、没 @ 的群消息，默认 5 分钟', () => {
-  const fields = (['urgentSeconds', 'slowMinutes'] as const).map((key) => { const { label, note, unit, def } = FIELDS[key]; return { key, label, note, unit: unit!, def, min: 1, max: 600 } }), p = String(page(S({}), fields, { tab: 'preferences', bot: '', want: '', agreed: false, manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '' }, NOW)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+  const fields = (['urgentSeconds', 'slowMinutes'] as const).map((key) => { const { label, note, unit, def } = FIELDS[key]; return { key, label, note, unit: unit!, def, min: 1, max: 600 } }), p = String(page(S({}), fields, { tab: 'preferences', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '' }, NOW)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
   assert.match(p, /私聊、@我的、审批、会议，停几秒交给 bot 默认 15 秒/); assert.match(p, /日历、待办、邮件、没 @ 的群消息，攒几分钟一起交 默认 5 分钟/)
 })
 test('状态栏：只报最要紧的一种，都在 16 个字以内；颜色的意思提示里也说到', () => {
@@ -139,4 +139,14 @@ test('看得出是哪一版：面板每一屏的顶上、网页每一页的页�
   for (const tab of ['connections', 'events', 'preferences', 'issues', 'account']) for (const s of [{}, { login: l }, M2()]) for (const v of ['9.8.7', '']) { const t = W({ ...s, version: v }, { tab }); has(t, `<span class="brand-name">钉钉设置</span>${VERSION(v || '?')}`); assert.equal(count(t, 'plugin-version'), 1); not(t, '版本') }
   has(P(), '还没有登录'); has(P(M2()), '2 个账号'); not(P(M2()), '钉钉账号'); for (const [why, w] of [['', 'spinner'], ['后台没有启动', '插件后台没有回应']] as const) { has(String(bare('9.8.7', why)), NAMED('9.8.7'), w); has(String(bare('', why)), NAMED('?')) } has(String(bare('<img>', '<img>')), 'v&lt;img&gt;')
   const css = readFileSync(new URL('../src/ui/theme.css', import.meta.url), 'utf8').match(/\.plugin-version \{[^}]*\}/)![0]; has(css, 'font-size: 11px', 'var(--text-muted)', 'white-space: nowrap', 'flex-shrink: 0')
+})
+test('扫码连好的那一屏写着谁发消息都理；「最近问题」里告诉一声的写「有变化」，不算没恢复', () => {
+  const p = P({ view: { at: 'connect', botId: 'b1' }, scan: SCAN({ botId: 'b1', status: 'SUCCESS' }) }); has(p, '已连上钉钉', '<p class="stage-sub">搜得到它的人发消息它都会理</p>'); const i = { issues: [I({ badge: '有变化', msg: '说一声', act: '', endAt: NOW, told: true as const })] }, w = W(i, { tab: 'issues' }); has(w, '>有变化</span>', '说一声'); not(w, '>已恢复</span>'); not(W(i, { tab: 'issues', filter: 'open' }), '说一声'); not(P(i), 'issue-pill')
+})
+test('钉钉里谁能搜到它：放在最前面，下面一句和一行小字都是平常颜色；正在读时不能再点；没有机器人编号时不写；失效的那一屏写着版本号', () => {
+  const at = (reach: Partial<Connection['reach'] & object> | null) => W({ rows: [R({ connection: C({ reach: reach && { busy: false, value: '全公司', note: '', ...reach } }) })] }), a = at({}), SMALL = '搜得到它的人发消息它都会理；别人要批的事会进你的事项。'
+  has(a, '钉钉里谁能搜到它：</span><button class="help-chip" type="button" data-tip="它用的是这台电脑上你本人的钉钉登录。', '但只是提醒，拦不住。">?</button> <span class="reach-value">全公司</span>', 'data-act="reach" data-c="x1"', SMALL); not(a, 'reach-note'); assert.ok(a.indexOf('data-key="reach"') < a.indexOf('data-key="files"')); assert.ok(!off(a, 'reach')); assert.equal(count(a, '钉钉里谁能搜到它'), 1)
+  const w = at({ value: '只有你', note: '请公司管理员在钉钉里放开' }); has(w, '<div class="reach-note">请公司管理员在钉钉里放开</div>', SMALL); assert.ok(!/reach-[a-z]+ warn/.test(w)); has(at({ value: '读不到', note: '钉钉没让看（40000）' }), '读不到', '钉钉没让看（40000）', SMALL)
+  const b = at({ busy: true }); assert.ok(off(b, 'reach')); has(b, 'aria-busy="true"', 'spinner'); not(at(null), '钉钉里谁能搜到它'); has(at({ note: '「<img>」钉钉没让看' }), '「&lt;img&gt;」钉钉没让看'); not(P({ rows: [R({ connection: C({ reach: { busy: false, value: '只有你', note: 'x' } }) })] }), '钉钉里谁能搜到它')
+  has(String(gone('9.8.7')), '请从 Orca 的钉钉面板重新打开', VERSION('9.8.7')); has(String(gone('')), VERSION('?'))
 })

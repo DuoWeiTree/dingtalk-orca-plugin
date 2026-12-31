@@ -1,5 +1,5 @@
 // 检查结果怎么说。整台电脑的问题单独列，每个连接各说各的。纯判断，不联网、不读文件。
-import { isConfirmed, type Binding } from './config'
+import type { Binding } from './config'
 import type { Verdict } from './dingtalk/credentials'
 import type { Live } from './dingtalk/stream'
 import type { Act } from './issues'
@@ -30,7 +30,6 @@ export function health(b: Binding, hasSecret: boolean, verdict: Verdict | null, 
   if (verdict?.kind === 'rejected') return h('danger', '需重连', '钉钉里的机器人已被删除或重置', '', 'reconnect')
   if (verdict?.kind !== 'ok' && !live) return h('warning', '没查成', verdict?.why ?? '还没核对', '', 'retry')
   if (bot?.paused) return h('warning', 'bot 暂停了', '这个 bot 在 Orca 里暂停着', '在 Orca 里恢复它。')
-  if (!isConfirmed(b)) return h('warning', '要确认', '「谁可以找它」改过，还没有确认', '', 'settings')
   if (!b.owner) return h('warning', '要认主人', '还不知道谁是主人', '', 'settings')
   if (live?.state === 'connecting') return h('warning', CONNECTING, '正在和钉钉建立连接')
   if (live?.state === 'down') return h('warning', '重连中', `连接断开，正在自动重连（${live.why}）`, '', 'retry')

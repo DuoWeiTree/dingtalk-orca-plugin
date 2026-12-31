@@ -1,23 +1,13 @@
 // 每个可选配置项：是什么、默认值、允许的范围。检查配置、面板、说明书都以这里为准。
-/** 谁可以找这个机器人：只有主人 / 名单里的人 / 所有人。 */
-export const WHO = { owner: '只有主人', list: '主人和名单里的人', everyone: '所有人' } as const
-export type Who = keyof typeof WHO
-/** 范围外的人来找时：回一句话 / 不回。 */
-export const OUTSIDE = { reply: '回一句话', silent: '不回' } as const
-export type Outside = keyof typeof OUTSIDE
-/** 谁可以让它往钉钉发图片和文件。范围放到「所有人」时，名单外的人也只收得到文字。 */
+/** 谁可以让它往钉钉发图片和文件。名单外的人只收得到文字。 */
 export const FILES = { owner: '只有主人', list: '主人和名单里的人' } as const
 export type Files = keyof typeof FILES
-/** 每个绑定各有一份，这里是新绑定的默认值。默认取最窄的范围，要放宽由使用者自己选。 */
-export const ACCESS_DEFAULTS: { who: Who; files: Files; outside: Outside; reply: string } = { who: 'owner', files: 'list', outside: 'reply', reply: '抱歉，您不在我的服务范围内，这条消息没有处理。' }
-export const REPLY_MAX = 500
+/** 每个绑定各有一份，这里是新绑定的默认值。 */
+export const ACCESS_DEFAULTS: { files: Files } = { files: 'list' }
 /** 扫码只给出主人的 ID，不给姓名。先用这个占位，等主人发来第一条消息，再换成真名字。 */
 export const SCANNER = '扫码的人'
 /** 上面「最多交给 bot 几次」按多长时间算。 */
 export const LIMIT_MINUTES = 10
-/** 从窄到宽。换到更宽的才要确认。 */
-const WIDTH: Record<Who, number> = { owner: 0, list: 1, everyone: 2 }
-export const wider = (to: Who, from: Who): boolean => WIDTH[to] > WIDTH[from]
 /** 下面这些是整个插件共用的。 */
 export type Options = {
   quietSeconds: number; holdSeconds: number; askLimit: number; keepDays: number; maxFileMB: number; personalDays: number; urgentSeconds: number; slowMinutes: number; autoLimit: number

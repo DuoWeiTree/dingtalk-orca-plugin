@@ -36,7 +36,7 @@ async function box(o: Opt = {}) {
   open.add(b.close); return b
 }
 const bar = (b: Awaited<ReturnType<typeof box>>) => (b.host().callsOf('statusBar.update').at(-1) as { text: string }).text
-const LINKED = { id: 'x1', robot: { clientId: CLIENT }, bot: { id: 'b1', name: '小甲' }, owner: { staffId: 'staff-000111', name: '甲', boundAt: 'x' }, confirmed: { botId: 'b1', who: 'owner', at: 'x' } }, KEY = { 'robot.clientSecret.x1': SECRET }
+const LINKED = { id: 'x1', robot: { clientId: CLIENT }, bot: { id: 'b1', name: '小甲' }, owner: { staffId: 'staff-000111', name: '甲', boundAt: 'x' } }, KEY = { 'robot.clientSecret.x1': SECRET }
 
 test('第一次装：列出每个 bot，都没连，也没有报错，不去找钉钉', async () => {
   const b = await box(), s = await b.settle(); assert.equal(s.overall.text, '钉钉：未登录'); assert.equal(bar(b), s.overall.text); assert.deepEqual(s.problems, []); assert.deepEqual(s.rows.map((r) => [r.botName, r.paused, r.connection]), [['小甲', false, null], ['小乙', true, null]])
@@ -46,11 +46,11 @@ test('别的电脑上的 bot：不显示，也不让在这里连', async () => {
   const b = await box({ bots: { ok: true, result: { bots: [...BOTS.result.bots, { id: 'r1', name: '小丙', paused: false, server: { name: '机房', on: '机房' } }] } } }), s = await b.settle()
   assert.deepEqual(s.rows.map((r) => r.botId), ['b1', 'b2']); assert.ok(!JSON.stringify(s).includes('小丙')); assert.match((await b.scan('r1')).message, /「机房」那台电脑上/); assert.deepEqual(b.ding.calls, []); await b.end()
 })
-test('扫码连接：一步步的状态都给面板；连好后主人、范围、机器人名字自动记下；重启后还在', async () => {
+test('扫码连接：一步步的状态都给面板；连好后主人、机器人名字自动记下；重启后还在', async () => {
   const b = await box({ me: SCANNER }); await b.settle(); b.ding.polls = ['WAITING', 'SCANNED', 'CREATING', 'SELECTING', 'CREATING', 'PUBLISHING', 'APPROVING', 'SUCCESS']; assert.ok((await b.scan()).ok); const s = await b.status('SUCCESS'); assert.match(s.scan!.message, /「小甲」已经连上钉钉机器人「小甲助手」/)
   const seen = [...new Set((b.w().posts as { event?: string; payload?: State }[]).map((p) => p.payload?.scan).filter(Boolean).map((x) => `${x!.status}${x!.qr ? '+码' : ''}`))]; assert.deepEqual(seen, ['STARTING', 'WAITING+码', 'SCANNED', 'CREATING', 'SELECTING', 'PUBLISHING', 'APPROVING', 'SUCCESS'])
-  const c = (await b.up('b1')).connection!; assert.deepEqual([c.robotName, c.health.word, c.ownerName, c.who, c.outside, c.confirmed], ['小甲助手', '已连接', '扫码的人', 'owner', 'reply', true]); await b.until('状态栏', () => bar(b) === '钉钉：连着 1 个')
-  const saved = b.config().bindings; assert.equal(saved.length, 1); assert.equal(saved[0].owner.staffId, 'fake-staff-one'); assert.equal(statSync(b.cfg).mode & 0o777, 0o600); assert.deepEqual(b.vault(), [`robot.clientSecret.${saved[0].id}`])
+  const c = (await b.up('b1')).connection!; assert.deepEqual([c.robotName, c.health.word, c.ownerName, c.files], ['小甲助手', '已连接', '扫码的人', 'list']); await b.until('状态栏', () => bar(b) === '钉钉：连着 1 个')
+  const saved = b.config().bindings; assert.equal(saved.length, 1); assert.equal(saved[0].owner.staffId, 'fake-staff-one'); assert.equal(saved[0].robot.corpId, SCANNED.corp_id, '是哪家公司的也存着'); assert.ok(!b.logs().includes(SCANNED.corp_id)); await b.until('刚连上就去看了一次', () => /刚扫码连上（人点的），1 个/.test(b.logs()) && /dev app get，.*人点的/.test(b.logs())); assert.equal(statSync(b.cfg).mode & 0o777, 0o600); assert.deepEqual(b.vault(), [`robot.clientSecret.${saved[0].id}`])
   assert.deepEqual(b.ding.calls.slice(0, 2).map((x) => x.body), [{}, { nonce: 'nonce-never-log', mode: 'STREAM', settings: '{"defaultRobotName":"小甲"}' }])
   assert.deepEqual(s.view, { at: 'connect', botId: 'b1' }); await b.ask('connect.cancel'); const z = await b.settle(); assert.deepEqual([z.scan, z.view], [null, { at: 'list' }]); await b.restart(); await b.up('b1'); await b.end()
 })
@@ -105,40 +105,44 @@ test('读得懂旧版的设置：原样能用，不改文件；只存了凭据�
   assert.ok((await b.ask('connect.spare', { botId: 'b2', id: 'x2' })).ok); const t = await b.settle(); assert.deepEqual(t.spare, []); assert.equal(t.rows.find((r) => r.botId === 'b2')!.connection!.id, 'x2'); assert.ok(!(await b.ask('connect.spare', { botId: 'b2', id: 'x2' })).ok); await b.end()
 })
 test('连接出了各种问题，各说各的；点一下能做什么也标出来', async () => {
-  for (const [bots, secrets, x, word, act] of [[BOTS, {}, {}, '需重连', 'reconnect'], [BOTS, { 'robot.clientSecret.x1': 'wrong-secret' }, {}, '需重连', 'reconnect'], [BOTS, KEY, { bot: { id: 'b2', name: '小乙' }, confirmed: { botId: 'b2', who: 'owner', at: 'x' } }, 'bot 暂停了', ''], [BOTS, KEY, { bot: { id: 'gone', name: '旧的' } }, 'bot 没了', ''], [BOTS, KEY, { access: { who: 'everyone' } }, '要确认', 'settings']] as const) { const b = await box({ config: { bindings: [{ ...LINKED, ...x }] }, bots, secrets }), r = (await b.settle()).rows.find((y) => y.connection)!; assert.deepEqual([r.connection!.health.word, r.connection!.health.act, r.gone], [word, act, word === 'bot 没了']); assert.ok(r.connection!.health.detail); assert.equal((await b.settle()).issues[0]!.badge, word); await b.end() }
+  for (const [bots, secrets, x, word, act] of [[BOTS, {}, {}, '需重连', 'reconnect'], [BOTS, { 'robot.clientSecret.x1': 'wrong-secret' }, {}, '需重连', 'reconnect'], [BOTS, KEY, { bot: { id: 'b2', name: '小乙' } }, 'bot 暂停了', ''], [BOTS, KEY, { bot: { id: 'gone', name: '旧的' } }, 'bot 没了', '']] as const) { const b = await box({ config: { bindings: [{ ...LINKED, ...x }] }, bots, secrets }), r = (await b.settle()).rows.find((y) => y.connection)!; assert.deepEqual([r.connection!.health.word, r.connection!.health.act, r.gone], [word, act, word === 'bot 没了']); assert.ok(r.connection!.health.detail); assert.equal((await b.settle()).issues[0]!.badge, word); await b.end() }
   const b = await box({ config: { bindings: [LINKED] }, bots: { ok: false, error: { code: 'down' } }, secrets: KEY }), s = await b.settle(); assert.deepEqual(s.problems.map((p) => p.id), ['bots']); assert.equal(s.rows[0]!.gone, false); await b.up('b1'); await b.end()
 })
-test('重新连接：换成新机器人，还是那一行；主人、名单、范围都重来，旧密钥不留', async () => {
-  const b = await box({ me: SCANNER, config: { bindings: [{ ...LINKED, robot: { clientId: 'old-client' }, access: { who: 'list', list: [{ staffId: 'staff-000222', name: '乙' }], outside: 'silent' }, note: '看不懂的项' }] }, secrets: { 'robot.clientSecret.x1': 'wrong-secret' } }); await b.settle(); b.ding.polls = ['SUCCESS']; await b.scan(); await b.status('SUCCESS')
-  const [x, ...more] = b.config().bindings; assert.deepEqual([more.length, x.id, x.robot.clientId, x.owner.staffId, x.access, x.note], [0, 'x1', CLIENT, 'fake-staff-one', { who: 'owner', list: [], outside: 'silent' }, '看不懂的项']); assert.equal((b.host().data().secrets as Record<string, string>)['robot.clientSecret.x1'], SECRET); await b.end()
+test('重新连接：换成新机器人，还是那一行；主人、名单都重来，旧密钥不留', async () => {
+  const b = await box({ me: SCANNER, config: { bindings: [{ ...LINKED, robot: { clientId: 'old-client' }, access: { files: 'owner', list: [{ staffId: 'staff-000222', name: '乙' }] }, note: '看不懂的项' }] }, secrets: { 'robot.clientSecret.x1': 'wrong-secret' } }); await b.settle(); b.ding.polls = ['SUCCESS']; await b.scan(); await b.status('SUCCESS')
+  const [x, ...more] = b.config().bindings; assert.deepEqual([more.length, x.id, x.robot.clientId, x.owner.staffId, x.access, x.note], [0, 'x1', CLIENT, 'fake-staff-one', { files: 'owner', list: [] }, '看不懂的项']); assert.equal((b.host().data().secrets as Record<string, string>)['robot.clientSecret.x1'], SECRET); await b.end()
 })
-const OLD = { who: 'list', list: [{ staffId: 'staff-000222', name: '乙' }], outside: 'silent' }, KEPT = { ...LINKED, owner: { staffId: 'fake-staff-one', name: '甲', boundAt: 'x' }, access: OLD, confirmed: { botId: 'b1', who: 'list', at: 'x' } }
-test('重新连接：还是同一个机器人、同一个人扫，主人、范围、名单都照旧，不多说；手动填同一个也一样', async () => {
-  const b = await box({ config: { bindings: [KEPT] }, secrets: { 'robot.clientSecret.x1': 'wrong-secret' } }); await b.settle(); b.ding.polls = ['SUCCESS']; await b.scan(); assert.equal((await b.status('SUCCESS')).scan!.note, ''); const same = () => { const [x, ...more] = b.config().bindings; assert.deepEqual([more.length, x.owner, x.access, x.confirmed], [0, KEPT.owner, OLD, KEPT.confirmed]) }; same()
-  assert.equal((await b.up('b1')).connection!.who, 'list'); const d = await b.ask('connect.manual', { botId: 'b1', clientId: CLIENT, clientSecret: SECRET }); assert.ok(d.ok && !/清空/.test(d.message)); same(); await b.end()
+const OLD = { files: 'list', list: [{ staffId: 'staff-000222', name: '乙' }] }, KEPT = { ...LINKED, owner: { staffId: 'fake-staff-one', name: '甲', boundAt: 'x' }, access: OLD }
+test('重新连接：还是同一个机器人、同一个人扫，主人、名单都照旧，不多说；手动填同一个也一样', async () => {
+  const b = await box({ config: { bindings: [KEPT] }, secrets: { 'robot.clientSecret.x1': 'wrong-secret' } }); await b.settle(); b.ding.polls = ['SUCCESS']; await b.scan(); assert.equal((await b.status('SUCCESS')).scan!.note, ''); const same = () => { const [x, ...more] = b.config().bindings; assert.deepEqual([more.length, x.owner, x.access], [0, KEPT.owner, OLD]) }; same()
+  assert.equal((await b.up('b1')).connection!.list.length, 1); const d = await b.ask('connect.manual', { botId: 'b1', clientId: CLIENT, clientSecret: SECRET }); assert.ok(d.ok && !/清空/.test(d.message)); same(); await b.end()
 })
 test('扫码的人不一定是主人：和这台电脑的钉钉登录对得上才直接认；别的不猜，日志写明是哪一种', async () => {
   const SEEN = { status: 'SUCCESS', ...SCANNED }, NONE = { ...SEEN, corp_id: undefined }
   for (const [me, end, why, yes] of [[SCANNER, SEEN, /直接认作主人/, true], [SCANNER, NONE, /钉钉没给公司编号，先不当主人/, false], [undefined, SEEN, /没有登录钉钉，先不当主人/, false], [{ ...SCANNER, user_id: 'staff-000444' }, SEEN, /公司一样，人不是登录着的那个，先不当主人/, false], [{ ...SCANNER, corp_id: 'corp-else' }, SEEN, /公司和这台电脑的钉钉登录不一样，先不当主人/, false]] as const) {
     const b = await box({ me }); await b.settle(); b.ding.polls = [end as never]; await b.scan(); await b.status('SUCCESS'); const x = b.config().bindings[0], word = (await b.settle()).rows[0]!.connection!.health.word
-    assert.match(b.logs(), why); assert.deepEqual([x.owner?.staffId, x.owner?.sure, x.access.who, word === '要认主人'], yes ? [SCANNED.user_id, true, 'owner', false] : [undefined, undefined, 'owner', true]); assert.ok(!b.logs().includes(SCANNED.corp_id)); await b.end()
+    assert.match(b.logs(), why); assert.deepEqual([x.owner?.staffId, x.owner?.sure, word === '要认主人'], yes ? [SCANNED.user_id, true, false] : [undefined, undefined, true]); assert.ok(!b.logs().includes(SCANNED.corp_id)); await b.end()
   }
 })
-test('重新连接：同一个机器人，来帮忙的人扫的：原来的主人、范围、名单都不动', async () => {
+test('重新连接：同一个机器人，来帮忙的人扫的：原来的主人、名单都不动', async () => {
   const kept = { ...KEPT, owner: { ...KEPT.owner, staffId: 'staff-000333', sure: true } }, b = await box({ me: { ...SCANNER, user_id: 'staff-000333' }, config: { bindings: [kept] }, secrets: KEY }); await b.settle(); b.ding.polls = ['SUCCESS']; await b.scan(); assert.equal((await b.status('SUCCESS')).scan!.note, ''); const x = b.config().bindings[0]; assert.deepEqual([x.owner, x.access], [kept.owner, OLD]); await b.end()
 })
 test('重新连接：换了机器人或换了主人，名单清空并写一句；没在看那一屏也留着，点了才收', async () => {
-  for (const [x, note] of [[{ robot: { clientId: 'old-client' } }, '换了机器人，名单已清空，只有主人能找它'], [{ owner: { ...KEPT.owner, staffId: 'staff-000333' } }, '主人换了，名单已清空，只有主人能找它'], [{ robot: { clientId: 'old-client' }, access: { who: 'owner' }, confirmed: LINKED.confirmed }, '']] as const) {
+  for (const [x, note] of [[{ robot: { clientId: 'old-client' } }, '换了机器人，名单已清空'], [{ owner: { ...KEPT.owner, staffId: 'staff-000333' } }, '主人换了，名单已清空'], [{ robot: { clientId: 'old-client' }, access: { files: 'list' } }, '']] as const) {
     const b = await box({ me: SCANNER, config: { bindings: [{ ...KEPT, ...x }] }, secrets: KEY }); await b.settle(); b.ding.polls = ['WAITING']; await b.scan(); await b.ask('view.set', { at: 'list' }); b.ding.polls = ['SUCCESS']; if (note) assert.equal((await b.status('SUCCESS')).scan!.note, note); else await b.noScan()
-    const a = b.config().bindings[0]; assert.deepEqual([a.owner.staffId, a.access.who, a.access.list], ['fake-staff-one', 'owner', []]); await b.ask('connect.cancel'); assert.equal((await b.settle()).scan, null); await b.end()
+    const a = b.config().bindings[0]; assert.deepEqual([a.owner.staffId, a.access.list], ['fake-staff-one', []]); await b.ask('connect.cancel'); assert.equal((await b.settle()).scan, null); await b.end()
   }
 })
 test('断开：这边的设置和密钥都删掉，别的连接不受影响', async () => {
   const b = await box({ config: { bindings: [LINKED, { ...LINKED, id: 'x2', robot: { clientId: 'client-two' }, bot: { id: 'b2', name: '小乙' } }] }, secrets: { ...KEY, 'robot.clientSecret.x2': SECRET } }); await b.settle(); assert.ok((await b.ask('connection.remove', { id: 'x1' })).ok); assert.deepEqual(b.config().bindings.map((x: { id: string }) => x.id), ['x2']); assert.deepEqual(b.vault(), ['robot.clientSecret.x2']); assert.equal((await b.row('b1')).connection, null); assert.ok(!(await b.ask('connection.remove', { id: 'x1' })).ok); await b.end()
 })
-test('谁可以找它：放宽要确认，收窄和只改回话不用；写错的拦住', async () => {
-  const b = await box({ config: { bindings: [LINKED] }, secrets: KEY }); await b.settle(); const save = (o: object) => b.ask('connection.save', { id: 'x1', ...o }); assert.ok((await save({ reply: '稍后', outside: 'silent' })).ok); assert.equal(b.config().bindings[0].access.reply, '稍后'); assert.match((await save({ who: 'everyone' })).message, /放宽要先确认/); assert.equal(b.config().bindings[0].access.who, 'owner')
-  assert.ok((await save({ who: 'everyone', agreed: true })).ok); assert.deepEqual([(await b.row('b1')).connection!.who, (await b.row('b1')).connection!.confirmed], ['everyone', true]); assert.equal(b.config().bindings[0].access.reply, '稍后'); const asked = b.ding.seen.length; assert.ok((await save({ who: 'list' })).ok); assert.match((await save({ who: 'everyone' })).message, /先确认/); assert.ok((await save({ who: 'owner' })).ok); assert.equal(b.ding.seen.length, asked, '只改设置，不用再问钉钉'); for (const bad of [{ who: 'boss' }, { files: 'all' }, { outside: 'x' }, { reply: '长'.repeat(501) }, { id: 'gone' }]) assert.ok(!(await save({ agreed: true, ...bad })).ok); await b.end()
+test('老设置升级上来：原来管着的，「最近问题」里各说一次、日志一行，那几项去掉；所有人、没有这几项的不说；别的设置不动；重启、清空以后也不再说', async () => {
+  const one = (n: number, o: object) => ({ id: `x${n}`, robot: { clientId: `c-${n}`, name: `助手${n}` }, bot: { id: `b${n}`, name: `小${n}` }, owner: LINKED.owner, keep: n, ...o }), list = [{ staffId: 'staff-000222', name: '乙' }], sure = (who: string, n: number) => ({ confirmed: { botId: `b${n}`, who, at: 'x' } })
+  const bindings = [one(1, { access: { who: 'owner', files: 'owner', outside: 'silent', reply: '不行' }, ...sure('owner', 1) }), one(2, { access: { who: 'list', list, files: 'list' }, ...sure('list', 2) }), one(3, { access: { who: 'everyone', list }, ...sure('everyone', 3) }), one(4, { access: { list } }), one(5, {}), { id: 'x6', robot: { clientId: 'c-6' }, access: { who: 'owner' } }]
+  const b = await box({ config: { bindings, future: 1 }, bots: { ok: true, result: { bots: [1, 2, 3, 4, 5].map((n) => ({ ...BOTS.result.bots[0], id: `b${n}`, name: `小${n}` })) } } }), s = await b.settle(), told = (x: State) => x.issues.filter((i) => i.told).map((i) => [i.source, i.badge, i.endAt > 0, i.msg]).sort(), say = (n: number, was: string) => [`小${n}`, '有变化', true, `这一版起，搜得到「助手${n}」的人发消息它都会理（原来：${was}）。谁能搜到它，由公司管理员在钉钉里管。`], want = [say(1, '只有主人'), say(2, '主人和名单里的人')]
+  assert.deepEqual(told(s), want); assert.ok(!s.overall.tip.includes('有变化')); const c = b.config(); assert.deepEqual(c.bindings.map((x: { access?: object }) => x.access), [{ files: 'owner' }, { list, files: 'list' }, { list }, { list }, undefined, {}]); assert.ok(!JSON.stringify(c).includes('confirmed')); assert.deepEqual([c.future, c.bindings[0].keep, c.bindings[0].owner.staffId], [1, 1, 'staff-000111'])
+  const lines = () => b.logs().split('\n').filter((l) => l.includes('从这一版起，搜得到它的人发消息都理')), n = lines().length; assert.equal(new Set(lines().map((l) => l.match(/「小\d」.*/)![0])).size, 2); assert.match(b.logs(), /设置文件里「谁可以找它」那几项用不着了，去掉了：4 个连接/)
+  await b.restart(); assert.deepEqual(told(await b.settle()), want); assert.ok((await b.ask('issues.clear')).ok); await b.restart(); assert.deepEqual(told(await b.settle()), []); assert.ok(lines().length <= n, '只说一次'); await b.end()
 })
 test('可选设置：改、恢复默认、超出范围会拦住', async () => {
   const b = await box(); await b.settle(); assert.ok((await b.ask('options.save', { values: { holdSeconds: '90', keepDays: '30' } })).ok); assert.equal((await b.settle()).options.holdSeconds, 90)

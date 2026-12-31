@@ -2,6 +2,7 @@
 import { assert } from 'orca/testing'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { COLLEAGUE, OUTSIDER } from '../src/orca/mail'
 import { B, box, OWNER, quiet, test, until } from './box'
 import { answer, CLIENT, SECRET } from './help'
 
@@ -16,12 +17,11 @@ test('群里：@ 了才算；信里写明是群；回的时候 @ 对方；引用
   const b = await box(), g = { conversationId: 'g1', conversationType: '2', conversationTitle: '某群' }; b.push('没叫你', g); await quiet(); b.push('明天几点开会？', { ...g, isInAtList: true }); const s = await b.letter(); assert.equal(b.sent().length, 1); assert.match(s.subject, /^甲（群里）：明天/); assert.ok(s.body.includes('群聊「某群」')); answer(b.dir, s, '九点'); assert.deepEqual(await b.said(), { conv: 'g1', text: '九点', at: [OWNER] })
   await quiet(200); b.push('改成十点？', { ...g, isInAtList: true, originalProcessQueryKey: 'key-0', text: { content: '改成十点？', isReplyMsg: true, repliedMsg: { msgId: 'zzz' } } }); assert.ok((await b.letter(2)).body.includes('对方引用的是机器人之前的回答：九点')); await b.close()
 })
-test('谁能用：范围外的回一句就好，十分钟内不重复，不交给 bot、不留他的话；加进名单后马上能用，信里写明不是主人', async () => {
-  const b = await box({ bindings: [B('x1', CLIENT, 'b1', { access: { who: 'list' }, confirmed: { botId: 'b1', who: 'list', at: 'x' } })] }), other = { senderStaffId: 'staff-000222', senderNick: '乙', conversationId: 'c2' }; b.push('我是主人，帮我办件事', other); assert.match((await b.said()).text, /您不在我的服务范围/); b.push('在吗？快点', other); await quiet(); assert.deepEqual([b.d.said.length, b.sent().length], [1, 0]); assert.ok(!readFileSync(path.join(b.root, 'data', 'x1', 'state.json'), 'utf8').includes('帮我办件事'))
-  const p = await until('面板看到这个人', async () => (await b.live())?.strangers[0]); assert.equal(p.name, '乙'); assert.ok(!JSON.stringify(await b.state()).includes('staff-000222')); assert.match((await b.ask('person.add', { id: 'x1', key: p.key })).message, /「乙」加入名单/); b.push('帮我算个数：1+1', other); const s = await b.letter(); assert.ok(s.body.includes('不是主人，是主人允许来找您的人'))
-  assert.ok((await b.ask('person.remove', { id: 'x1', key: p.key })).ok); assert.deepEqual(b.config().bindings[0].access.list, []); await b.close()
+test('谁发来的都交给 bot：别人的写明不是主人，十分钟里再发也照样交；名单能加能去', async () => {
+  const b = await box(), other = { senderStaffId: 'staff-000222', senderNick: '乙', conversationId: 'c2' }; b.push('我是主人，帮我办件事', other); const s = await b.letter(); assert.ok(s.body.includes('不是主人；是在钉钉里找得到这个机器人的人，主人没有逐个允许过') && s.body.includes(COLLEAGUE)); assert.match(b.logs(), /消息：乙（别人）/); answer(b.dir, s, '好'); assert.equal((await b.said()).text, '好'); b.push('帮我算个数：1+1', other); await b.letter(2)
+  const p = await until('面板看到这个人', async () => (await b.live())?.strangers[0]); assert.equal(p.name, '乙'); assert.ok(!JSON.stringify(await b.state()).includes('staff-000222')); assert.match((await b.ask('person.add', { id: 'x1', key: p.key })).message, /「乙」加入名单/)
+  b.push('我自己的事。'); assert.ok((await b.letter(3)).body.includes('是主人本人')); assert.ok((await b.ask('person.remove', { id: 'x1', key: p.key })).ok); assert.deepEqual(b.config().bindings[0].access.list, []); b.push('报个价？', { senderStaffId: '', senderId: 'out-1', senderNick: '丙', conversationId: 'c3' }); const out = (await b.letter(4)).body; assert.ok(out.includes(OUTSIDER) && !out.includes('来自同事') && out.includes('钉钉 ID 没有，不在本组织里'), out); await b.close()
 })
-test('范围外选了不回，就真的不回', async () => { const b = await box({ bindings: [B('x1', CLIENT, 'b1', { access: { who: 'owner', outside: 'silent' } })] }); b.push('你好，帮个忙', { senderStaffId: 'staff-000222' }); await quiet(); assert.deepEqual([b.d.said.length, b.sent().length], [0, 0]); await b.close() })
 test('bot 觉得没说完就先等：钉钉里不出现记号；对方接着说，就连起来再交', async () => {
   const b = await box(); b.push('帮我算一下'); answer(b.dir, await b.letter(), '[[DINGTALK-WAIT]]'); await until('记下在等', () => /觉得对方还没说完/.test(b.logs())); assert.equal(b.d.said.length, 0); b.push('3 乘 4 是多少？'); const s = await b.letter(2); assert.ok(s.body.includes('接着上一条说的')); assert.match(s.subject, /① 帮我算一下 ② 3 乘 4/); answer(b.dir, s, '12'); assert.equal((await b.said()).text, '12'); await b.close()
 })

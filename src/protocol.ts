@@ -2,14 +2,17 @@
 import type { Health, Overall, Problem } from './checks'
 import type { Status } from './dingtalk/registration'
 import type { Halt, Kind, Mode } from './events'
-import type { Files, Options, Outside, Who } from './fields'
+import type { Files, Options } from './fields'
 import type { Issue } from './issues'
 /** 人只给名字，key 是算出来的代号，不是钉钉 ID。 */
 export type Person = { key: string; name: string }
 export type Connection = {
   id: string; robotName: string; /** 名字是不是钉钉里的真名字；手动连上的不知道叫什么。 */ named: boolean; /** 给「复制 ID」用的完整编号。 */ robotId: string
-  health: Health; ownerName: string; confirmed: boolean; who: Who; files: Files; list: Person[]; outside: Outside; reply: string; live: Traffic | null
+  health: Health; ownerName: string; files: Files; list: Person[]; live: Traffic | null
+  /** 钉钉里谁能搜到它；没有机器人时是空的。 */ reach: Reach | null
 }
+/** 钉钉里谁能搜到它，写给人看的。busy 是正在读；note 是下面那一句，读不到的原因，或者要放开该找谁。 */
+export type Reach = { busy: boolean; value: string; note: string }
 /** 收发的情况。时间都是毫秒，0 就是没有。没在收发时整个为空。 */
 export type Traffic = {
   since: number; lastAt: number
@@ -83,13 +86,15 @@ export type PanelActions = {
   'login.close': { output: null }
   'login.open': { output: Opened }
 }
-/** 只有网页用。connection.save 只给要改的那几项。 */
+/** 只有网页用。 */
 export type WebActions = {
   'connect.manual': { input: { botId: string; clientId: string; clientSecret: string }; output: Done }
   'connect.spare': { input: { botId: string; id: string }; output: Done }
-  'connection.save': { input: { id: string; who?: string; files?: string; outside?: string; reply?: string; agreed?: boolean }; output: Done }
+  'connection.save': { input: { id: string; files: string }; output: Done }
   'person.add': { input: { id: string; key: string }; output: Done }
   'person.remove': { input: { id: string; key: string }; output: Done }
+  /** 去读钉钉里谁能搜到机器人。不写 id 就是全部；不等结果，读好了界面自己变。 */
+  'reach.read': { input: { id?: string }; output: Done }
   'owner.code': { input: { id: string }; output: Done }
   'issues.clear': { output: Done }
   'options.save': { input: { values: Record<string, string> }; output: Done }

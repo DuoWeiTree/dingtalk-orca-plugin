@@ -97,7 +97,7 @@ function connect(c, r, now, version) {
   const trouble = c.message && html`<p class="stage-sub warn" role="status">${c.message}</p>`
   if (c.status === 'STARTING' || c.status === 'WAITING') return stage(`qr${c.n}`, html`
     <h1 class="stage-title">扫码选择机器人</h1>
-    <p class="stage-sub"><span>可选已有或新建机器人</span><button class="help-chip" type="button" data-tip="默认仅自己可用，连上后可在更多设置里放宽给同事">?</button></p>
+    <p class="stage-sub"><span>可选已有或新建机器人</span><button class="help-chip" type="button" data-tip="连上以后，搜得到它的人发消息它都会理">?</button></p>
     ${qr(c, false)}
     ${c.qr && html`<div class="qr-meta"><span class="countdown-pill tabular">有效期 ${left(c.expiresAt, now)}</span><button type="button" class="btn btn-ghost btn-xs" data-act="connect" data-id="${c.botId}">${ICONS.refresh}<span>换一个码</span></button></div>`}
     ${trouble}`)
@@ -113,6 +113,7 @@ function connect(c, r, now, version) {
   if (c.status === 'SUCCESS' && r.connection) return stage('done', html`
     <div class="brand-emblem ok">${ICONS.checkLg}</div><h1 class="stage-title">已连上钉钉</h1>
     <div class="bridge-visual"><div class="bridge-node"><span class="bridge-node-name">${r.botName}</span><span class="bridge-node-role">本机 bot</span></div><div class="bridge-line"><span class="bridge-line-dot">${ICONS.check}</span></div><div class="bridge-node"><span class="bridge-node-name">${r.connection.robotName}</span><span class="bridge-node-role">钉钉机器人</span></div></div>
+    <p class="stage-sub">搜得到它的人发消息它都会理</p>
     ${c.note && html`<p class="stage-sub warn" role="status">${c.note}</p>`}
     <div class="action-row">${r.connection.named && html`<button type="button" class="btn btn-soft btn-sm" data-act="copy" data-text="${forColleague(r.connection.robotName)}">${ICONS.share}<span>复制给同事</span></button>`}<button type="button" class="btn btn-secondary btn-sm" data-act="copy" data-text="${r.connection.robotId}" data-tip="ID：${r.connection.robotId}">${ICONS.copy}<span>复制 ID</span></button></div>
     <div class="action-row"><button type="button" class="btn btn-primary" data-act="cancel">完成</button></div>`)

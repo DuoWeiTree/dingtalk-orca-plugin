@@ -6,13 +6,13 @@ import { writePrivate } from './store/files'
 export type Act = 'reconnect' | 'retry' | 'settings' | 'events' | 'login' | ''
 /** 现在有的一个问题。key 一样就是同一个。 */
 export type Trouble = { key: string; source: string; level: 'danger' | 'warning'; badge: string; msg: string; act: Act; botId: string; id: string }
-export type Issue = Trouble & { at: number; /** 什么时候恢复的，0 是还没有。 */ endAt: number }
+export type Issue = Trouble & { at: number; /** 什么时候恢复的，0 是还没有。 */ endAt: number; /** 不是问题，是告诉一声：不算在「没恢复」里。 */ told?: true }
 /** 不再报的一类，前面可能带着是哪一家。 */
 const GONE = /(^|\.)pilot\.alert\.\d+$/
 const KEEP = 50, SAME_MS = 600000
 export function createIssues(log: Log, now: () => number = Date.now) {
   let all: Issue[] = [], file = ''
-  const save = (): void => { if (file) try { writePrivate(file, JSON.stringify(all)) } catch (e) { log.say(`最近的问题没存下来：${explain(e)}`) } }
+  const save = (): boolean => { if (file) try { writePrivate(file, JSON.stringify(all)); return true } catch (e) { log.say(`最近的问题没存下来：${explain(e)}`) } return false }
   return {
     all: (): Issue[] => all,
     open(f: string): void {
@@ -25,6 +25,11 @@ export function createIssues(log: Log, now: () => number = Date.now) {
       all = all.map((i) => (i.endAt || keys.has(i.key) ? i : { ...i, endAt: t }))
       for (const c of cur) { const i = all.findIndex((x) => x.key === c.key && (!x.endAt || t - x.endAt < SAME_MS)); if (i < 0) all.unshift({ ...c, at: t, endAt: 0 }); else all[i] = { ...all[i]!, ...c, endAt: 0 } }
       all = [...all.filter((i) => !i.endAt), ...all.filter((i) => i.endAt)].slice(0, KEEP).sort((a, b) => b.at - a.at); if (JSON.stringify(all) !== before) save()
+    },
+    /** 告诉一声，只记一次。返回存下来了没有。 */
+    tell(x: { key: string; source: string; badge: string; msg: string; botId: string; id: string }): boolean {
+      if (!all.some((i) => i.key === x.key)) { const t = now(); all = [{ ...x, level: 'warning' as const, act: '' as const, at: t, endAt: t, told: true as const }, ...all].slice(0, KEEP) }
+      return save()
     },
     clear(): void { all = all.filter((i) => !i.endAt); save() },
     reset(): void { all = []; file = '' }

@@ -1,12 +1,11 @@
 import { assert, test } from 'orca/testing'
-import { mayTalk } from '../src/access'
+import { isOwner, mayGetFiles } from '../src/access'
 import { newBinding } from '../src/config'
-import type { Who } from '../src/fields'
-const b = (who: Who, o = {}) => { const x = newBinding('x'); return { owner: { staffId: 's1', name: '甲', boundAt: '' }, access: { ...x.access, who, reply: '不在范围', list: [{ staffId: 's2', name: '乙' }], ...o } } }
-const who = (x: ReturnType<typeof b>) => ['s1', 's2', 's3', ''].map((id) => { const r = mayTalk(x, id); return r.allowed ? (r.isOwner ? '主人' : '可以') : r.reply })
-test('谁可以找它：三种范围各放行谁；主人总是可以，而且会标明是主人', () => {
-  assert.deepEqual(who(b('owner')), ['主人', '不在范围', '不在范围', '不在范围']); assert.deepEqual(who(b('list')), ['主人', '可以', '不在范围', '不在范围']); assert.deepEqual(who(b('everyone')), ['主人', '可以', '可以', '可以'])
+import type { Files } from '../src/fields'
+const b = (files: Files) => ({ owner: { staffId: 's1', name: '甲', boundAt: '' }, access: { files, list: [{ staffId: 's2', name: '乙' }] } }), ALL = ['s1', 's2', 's3', '']
+test('谁是主人：只认钉钉给的编号；没有主人、编号是空的，都不算', () => {
+  assert.deepEqual(ALL.map((id) => isOwner(b('list'), id)), [true, false, false, false]); const x = newBinding('x'); assert.deepEqual(['', 's1'].map((id) => isOwner(x, id)), [false, false]); assert.equal(isOwner({ owner: { staffId: '', name: '', boundAt: '' } }, ''), false)
 })
-test('范围外选了不回就是不回；还没绑定主人时，谁都不会被当成主人', () => {
-  assert.deepEqual(who(b('owner', { outside: 'silent' })), ['主人', null, null, null]); const x = { ...newBinding('x'), owner: null }; assert.deepEqual(['', 's1'].map((id) => mayTalk(x, id).allowed), [false, false]); assert.equal(mayTalk({ ...x, owner: { staffId: '', name: '', boundAt: '' } }, '').allowed, false)
+test('谁可以让它发文件：主人总可以；名单里的人选了才可以；别人都不行', () => {
+  assert.deepEqual(ALL.map((id) => mayGetFiles(b('list'), id)), [true, true, false, false]); assert.deepEqual(ALL.map((id) => mayGetFiles(b('owner'), id)), [true, false, false, false])
 })

@@ -36,13 +36,20 @@ export function nativeDws(cli: string, log: Log): string {
 /** 直接开不了：以后都用原来的。 */
 export function unfitNative(one: string, log: Log): void { for (const [cli, x] of natives) if (x === one && x !== cli) { natives.set(cli, cli); log.say(`原生程序 ${one} 直接开不了，以后改用 ${cli}`) } }
 export type Ran = { code: number | null; signal: string | null; out: string; err: string; bad?: Error; ms: number }
+const isPath = (k: string): boolean => k.toUpperCase() === 'PATH'
+/** Windows 上这个变量常常写成 Path，拿出来的一份里认大小写，只认 PATH 会读成空的。两种都有时用 PATH。 */
+export const pathOf = (env: NodeJS.ProcessEnv): string | undefined => env.PATH ?? Object.entries(env).find(([k, v]) => isPath(k) && v !== undefined)?.[1]
+/** 去掉所有写法的，只留一个 PATH。两个都在的话，Windows 用哪一个说不准。 */
+const withPath = (env: NodeJS.ProcessEnv, value = pathOf(env)): NodeJS.ProcessEnv => ({ ...Object.fromEntries(Object.entries(env).filter(([k]) => !isPath(k))), ...(value !== undefined && { PATH: value }) })
+/** more 盖在 env 上面；more 里给了 PATH（哪种写法都算）就用它的，出来只有一个 PATH。 */
+export const mergeEnv = (env: NodeJS.ProcessEnv, more: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => withPath({ ...env, ...more }, pathOf(more) ?? pathOf(env))
 /** 连钉钉必须直连；用中文，因为有几种情况只能从它说的话里分辨。npm 装的那份要用同一个文件夹里的 node。 */
-export function dwsEnv(cli: string): NodeJS.ProcessEnv {
-  const { ELECTRON_RUN_AS_NODE: _no, ...rest } = process.env; return { ...rest, PATH: [path.dirname(cli), rest.PATH].filter(Boolean).join(path.delimiter), DWS_PROXY: 'direct', DWS_LANG: 'zh', DWS_NO_UPDATE_CHECK: '1', NO_COLOR: '1' }
+export function dwsEnv(cli: string, from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const { ELECTRON_RUN_AS_NODE: _no, ...rest } = from; return { ...withPath(rest), PATH: [path.dirname(cli), pathOf(rest)].filter(Boolean).join(path.delimiter), DWS_PROXY: 'direct', DWS_LANG: 'zh', DWS_NO_UPDATE_CHECK: '1', NO_COLOR: '1' }
 }
 /** 运行一条 dws 命令，等它结束。 */
 export function runDws(cli: string, args: string[], timeoutMs: number, onErr?: (all: string) => void, cwd?: string, more?: NodeJS.ProcessEnv): { child: ChildProcess; done: Promise<Ran> } {
-  const t0 = Date.now(), run = command(cli, args), child = whole(spawn(run.file, run.args, { cwd, env: { ...dwsEnv(cli), ...more }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: run.shell }), run.shell)
+  const t0 = Date.now(), run = command(cli, args), child = whole(spawn(run.file, run.args, { cwd, env: mergeEnv(dwsEnv(cli), more), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs, shell: run.shell }), run.shell)
   const done = new Promise<Ran>((ok) => {
     let out = '', err = '', bad: Error | undefined; const end = (code: number | null, signal: string | null): void => ok({ code, signal, out, err, bad, ms: Date.now() - t0 })
     child.stdout!.setEncoding('utf8').on('data', (d: string) => { out += d }); child.stderr!.setEncoding('utf8').on('data', (d: string) => { err += d; onErr?.(err) })

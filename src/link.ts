@@ -2,7 +2,7 @@
 // 每一步先存进这个连接自己的文件夹再往下走，所以插件重启、Orca 重开后能接着做；说不准做没做成的，不重做，只告诉对方。
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import { mayGetFiles, mayTalk } from './access'
+import { inList, isOwner, mayGetFiles } from './access'
 import { createBinding, type Offer } from './binding'
 import type { Binding } from './config'
 import { ApiError, createApi, missing, SORTS } from './dingtalk/api'
@@ -49,10 +49,9 @@ export type LinkOptions = {
   /** Orca 刚打开时，标签页可能还没恢复好：这么久以内不急着说它不在了。测试里改短。 */
   settleMs?: number
 }
-const DAY = 86400000, MINUTE = 60000, OUTSIDE_EVERY = 10 * MINUTE
+const DAY = 86400000, MINUTE = 60000, PAUSED_EVERY = 10 * MINUTE
 const SORRY = '抱歉，刚才那句没处理成，请再发一次。', UNSURE = '刚才那句可能没处理成。过几分钟还没有回答的话，请再发一次。', PAUSED = '我现在暂停着，这句没有处理。暂停期间发来的都不会处理，等我恢复了请再发一次。', HALF = '刚才的回答可能没发全。没看到的话，请再问一次。', TOO_MANY = '消息有点多，先歇一会儿。这一句没有处理，请过几分钟再发。'
 /** 还没有主人时，私聊来的多半就是主人本人，说「不在服务范围内」会让人以为坏了。「要认主人」是面板上那一行写的字。 */
-const WHOSE = '我还没认出主人。您是主人的话，请到电脑上 Orca 的钉钉面板里，照「要认主人」的提示做一次。'
 /** 消息编号很长，日志里只写尾巴。 */
 const tail = (id: string): string => `消息 …${id.slice(-6)}`
 const wait = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms) })
@@ -113,7 +112,7 @@ export function createLink(o: LinkOptions) {
   }
   /** 把 bot 要发的文件逐个检查、上传、发出去。返回没发成的，一句一个，要照实告诉对方。 */
   async function deliver(j: Job, to: To, asked: string[]): Promise<string[]> {
-    const a = no(j.ask), k = inbox.get(j.ask.open.at(-1) ?? ''), who = `${j.ask.senderName}（${mayTalk(b, to.staffId).isOwner ? '主人' : mayGetFiles(b, to.staffId) ? '名单里的人' : '不能收文件的人'}）`, where = to.group ? '群里' : '单聊', bad: string[] = []
+    const a = no(j.ask), k = inbox.get(j.ask.open.at(-1) ?? ''), who = `${j.ask.senderName}（${isOwner(b, to.staffId) ? '主人' : mayGetFiles(b, to.staffId) ? '名单里的人' : '不能收文件的人'}）`, where = to.group ? '群里' : '单聊', bad: string[] = []
     /** 钉钉或 Orca 那头出的错，面板上也要说；bot 要发不该发的，记日志、告诉对方就够了。 */
     const miss = (file: string, name: string, why: string, detail: string): void => { log.say(`${a}文件没发成：${who}要的，${file}，${where}，${detail}`); bad.push(`「${name}」没发成：${why}。`) }
     if (!mayGetFiles(b, to.staffId)) { for (const f of asked) miss(f, path.basename(f), '您现在只能收到文字，要文件请找主人', '按设置不发给这个人'); return bad }
@@ -141,8 +140,8 @@ export function createLink(o: LinkOptions) {
   function onMessage(d: Raw): void {
     const m = readMessage(d); if (typeof m === 'string') { log.say(`收到一条认不出的消息：${m}，类型 ${String(d.msgtype)}`); return }
     log.hideId(m.sender.staffId); log.hideId(m.sender.key); lastAt = Date.now(); if (m.robotCode && m.robotCode !== robotCode) { robotCode = m.robotCode; log.hideId(robotCode); save() }
-    const entry = mayTalk(b, m.sender.staffId), to: To = { conv: m.conversationId, group: m.isGroup, staffId: m.sender.staffId }
-    log.say(`收到${tail(m.id)}，${m.isGroup ? '群里' : '单聊'}消息：${m.sender.name}（${!b.owner ? '还没认出主人' : entry.isOwner ? '主人' : entry.allowed ? '允许的人' : '不在范围内'}），类型 ${String(d.msgtype)}，${m.text.length} 字，附件 ${m.attach.length}，${m.quote ? '有引用，' : ''}路上 ${Date.now() - m.at}ms`)
+    const to: To = { conv: m.conversationId, group: m.isGroup, staffId: m.sender.staffId }
+    log.say(`收到${tail(m.id)}，${m.isGroup ? '群里' : '单聊'}消息：${m.sender.name}（${!b.owner ? '还没认出主人' : isOwner(b, m.sender.staffId) ? '主人' : inList(b, m.sender.staffId) ? '名单里的人' : '别人'}），类型 ${String(d.msgtype)}，${m.text.length} 字，附件 ${m.attach.length}，${m.quote ? '有引用，' : ''}路上 ${Date.now() - m.at}ms`)
     if (turns.seen(m.id)) { log.say(`${tail(m.id)}收过了，不再处理`); return }
     const ask = !m.isGroup && !b.owner?.sure
     if (b.owner && !asking && !ask) { take(m, to); return }
@@ -161,9 +160,9 @@ export function createLink(o: LinkOptions) {
     else if (known && vague !== r.why) { vague = r.why; log.say(`原来记的主人，这次核对不了（${r.why}），先照旧`) }
   }
   function take(m: Incoming, to: To): void {
-    const entry = mayTalk(b, m.sender.staffId); if (!entry.allowed) { outsider(m, to, entry.reply); return }
-    if (entry.isOwner && o.unnamed(b.owner!.name) && m.sender.name) { b = { ...b, owner: { ...b.owner!, name: m.sender.name } }; o.onOwner(b.owner, b.owner!.staffId) }
-    if (!entry.isOwner && !b.access.list.some((p) => p.staffId === m.sender.staffId)) visitor(m) // 范围是「所有人」时，也能从这里把人加进名单
+    const mine = isOwner(b, m.sender.staffId)
+    if (mine && o.unnamed(b.owner!.name) && m.sender.name) { b = { ...b, owner: { ...b.owner!, name: m.sender.name } }; o.onOwner(b.owner, b.owner!.staffId) }
+    if (!mine && !inList(b, m.sender.staffId)) visitor(m)
     keepHook(m.conversationId, m.webhook, m.expires)
     const quote = m.quote && history.find(m.quote, m.conversationId); if (quote) log.say(`引用的原文${quote.found ? '找到了' : '没找到'}：${quote.how}`)
     if (!m.isGroup || m.mentionsMe) history.add({ dir: 'in', id: m.id, conv: m.conversationId, at: m.at, who: m.sender.name, text: m.text })
@@ -181,16 +180,6 @@ export function createLink(o: LinkOptions) {
   }
   /** 记下来找过它、还不在名单里的人，面板上好加进名单。只记是谁，不记说了什么。 */
   function visitor(m: Incoming): void { if (m.sender.staffId) strangers = [{ staffId: m.sender.staffId, name: m.sender.name, at: Date.now() }, ...strangers.filter((x) => x.staffId !== m.sender.staffId)].slice(0, 20) }
-  /** 范围外的人：不交给 bot，不下载附件，不存他说的话。同一个人十分钟最多回一次。还没有主人时，私聊的换一句话；设了不回的，照样不回。 */
-  function outsider(m: Incoming, to: To, text: string | null): void {
-    if (m.isGroup && !m.mentionsMe) return
-    if (m.sender.staffId) { visitor(m); save(); o.onChange() }
-    const lost = !b.owner && !m.isGroup, what = lost ? '还没认出主人' : '不在范围内', key = JSON.stringify([m.conversationId, m.sender.key, lost]), last = told.get(key) ?? 0
-    if (text === null) { log.say(`${what}，照设置不回`); return }
-    if (Date.now() - last < OUTSIDE_EVERY) { log.say(lost ? `${what}，没回，刚回过（十分钟内只回一次）` : `${what}，十分钟内回过了，不再回`); return }
-    for (const [k, t] of told) if (Date.now() - t > OUTSIDE_EVERY) told.delete(k)
-    told.set(key, Date.now()); keepHook(m.conversationId, m.webhook, m.expires); say(to, lost ? WHOSE : text, `「${what}」`)
-  }
   // ---------- 附件 ----------
   const files = new Map<string, Promise<Part>>()
   function fetched(id: string): Promise<Part> {
@@ -249,15 +238,14 @@ export function createLink(o: LinkOptions) {
     if (halted || !jobs.includes(j)) return // 停下了：还没交，下次启动接着交
     const a = j.ask, conv = a.conversationId, first = inbox.get(a.open.at(-1) ?? ''), to = toOf(a), parts = await Promise.all(a.open.map(fetched))
     const fail = (why: string, sure: boolean): void => { drop(j); log.say(`${no(a)}没交成`); wrong(`没能交给 bot：${why}${sure ? '' : '。不确定它收到没有，所以没有重交'}`); say(to, sure ? SORRY : UNSURE, '「没处理成」'); save() }
-    const letter = { name: a.senderName, staffId: to.staffId, isOwner: mayTalk(b, to.staffId).isOwner, group: a.isGroup, groupName: first?.groupName ?? '', parts, text: a.text, follow: a.follow, reminder: a.type === 'nomore', holdSeconds: options.holdSeconds, fileTag: mayGetFiles(b, to.staffId) ? fileTag : '' }
-    if (!mayTalk(b, to.staffId).allowed) { drop(j); log.say(no(a) + '交之前设置改了，这个人不在范围内了，不交'); save(); return }
+    const letter = { name: a.senderName, staffId: to.staffId, isOwner: isOwner(b, to.staffId), group: a.isGroup, groupName: first?.groupName ?? '', parts, text: a.text, follow: a.follow, reminder: a.type === 'nomore', holdSeconds: options.holdSeconds, fileTag: mayGetFiles(b, to.staffId) ? fileTag : '' }
     let at = await ready(); if (halted) return
     if (!at.ok) { fail(at.why, true); return }
     j.step = 'sending'; save()
     const subject = subjectOf(letter), body = bodyOf(letter), t0 = Date.now(); let chat = chats.get(conv) ?? '', r = await orca.send(at.value, chat, subject, body)
     if (!r.ok && chat && chatGone(r)) { log.say(no(a) + '原来的 Orca 聊天已经关了，换一个新聊天再交'); chat = ''; r = await orca.send(at.value, '', subject, body) }
     if (!r.ok && isPaused(r)) { // Orca 直接退回，确定没交到。同一个会话十分钟只说一次
-      drop(j); wrong('bot 暂停了，来的消息没有交给它，已经请对方等恢复了再发'); const key = `paused:${conv}`; if (Date.now() - (told.get(key) ?? 0) > OUTSIDE_EVERY) { told.set(key, Date.now()); say(to, PAUSED, '「暂停着」') } else log.say(`${no(a)}十分钟内说过「暂停着」了，不再说`)
+      drop(j); wrong('bot 暂停了，来的消息没有交给它，已经请对方等恢复了再发'); const key = `paused:${conv}`; if (Date.now() - (told.get(key) ?? 0) > PAUSED_EVERY) { told.set(key, Date.now()); say(to, PAUSED, '「暂停着」') } else log.say(`${no(a)}十分钟内说过「暂停着」了，不再说`)
       save(); o.onPaused(); return
     }
     if (!r.ok) { fail(r.why, r.none); return }

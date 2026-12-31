@@ -21,9 +21,8 @@ test('认主人：手工连上的，发对口令就认；群里发、发错都�
   const b = await box({ bindings: [B('x1', CLIENT, 'b1', { owner: undefined })] }); assert.ok((await b.ask('owner.code', { id: 'x1' })).ok); const c = (await until('口令', async () => (await b.live())?.code)).code; b.push('绑定-错的'); assert.match((await b.said()).text, /没有认成/); b.push(c); assert.match((await b.said(2)).text, /您是主人/); await until('存下', () => b.config().bindings[0].owner?.staffId === OWNER); await quiet(500); b.push('现在能用吗？'); assert.ok((await b.letter()).body.includes('是主人本人')); await b.close()
   const e = await box({ bindings: [B('x1', CLIENT, 'b1', { owner: { staffId: OWNER, name: '扫码的人', boundAt: 'x' } })] }); e.push('一是什么？'); await until('换名字', () => e.config().bindings[0].owner.name === '甲'); await e.close()
 })
-test('没确认过的范围不收消息；断开：标签页、记录、密钥、回复地址都清掉', async () => {
+test('断开：标签页、记录、密钥、回复地址都清掉', async () => {
   const b = await box(); b.push('一是什么？'); const s = await b.letter(); assert.ok(await until('回复地址', () => b.secrets()['robot.replyHooks.x1'])); assert.ok((await b.ask('connection.remove', { id: 'x1' })).ok); await until('断开', () => !b.d.live.size); assert.deepEqual([Object.keys(b.secrets()), existsSync(path.join(b.root, 'data', 'x1')), existsSync(path.join(b.dir, `term-${s.from}`))], [[], false, false]); await b.close()
-  const n = await box({ bindings: [B('x1', CLIENT, 'b1'), B('x2', 'client-two', 'b2')] }); await n.stop(); const c = n.config(); c.bindings[0].access.who = 'everyone'; writeFileSync(path.join(n.root, 'config.json'), JSON.stringify(c)); await n.start(); await until('只连一个', async () => (await n.live('x2')) && n.d.live.size === 1); await quiet(300); assert.equal(await n.live('x1'), null); assert.equal(n.d.live.size, 1); await n.close()
 })
 test('删除全部：没确认不删；确认后像刚装上；文件夹里别的东西不动', async () => {
   const b = await box(); b.push('一是什么？'); const s = await b.letter(); writeFileSync(path.join(b.root, 'mine.txt'), '别删我'); assert.ok(!(await b.ask('wipe.all', { agreed: false })).ok); assert.ok(b.config().bindings.length); const r = await b.ask('wipe.all', { agreed: true }); assert.ok(r.ok, r.message); await until('断开', () => !b.d.live.size)
