@@ -53,6 +53,8 @@ export function createPilot(o: {
   gone: () => void
   /** 登录着几家时，这是哪一家，和 bot 用 dws 时要写的「公司:人」；只有一家就是空的。 */
   org: () => string; profile: () => string
+  /** bot 找得到 orca-dingtalk 技能没有。 */
+  skilled: () => boolean
   /** 「邮箱助手」的这条私聊，几家收到的邮件里有没有同一封。有就算抵掉了，says 是和哪一封；没有就写为什么。 */
   letter: (c: Chat) => { hit: boolean; says: string }
 }) {
@@ -127,7 +129,7 @@ export function createPilot(o: {
     let at = b.get('desk'); if (at) { const on = await desk.alive(at); if (box !== b) return; if (on === false) { if (Date.now() - began < SETTLE) return back('收发台还没恢复好', 3000); log.say('收发台不在了，重新开一个'); at = ''; flights = []; keepFlights(b) } }
     const bad = (text: string): void => { const wait = BACKOFF[Math.min(BACKOFF.length - 1, fails++)]!; back(text, wait * MINUTE); wrong(`没能交给 bot：${log.mask(text).slice(0, 150)}，会自动再试`) }
     if (!at) { const r = await desk.open(); if (box !== b) { if (r.ok) void desk.close(r.value); return } if (!r.ok) return bad(`Orca 里的「钉钉」标签页开不出来（${r.why}）`); at = r.value; b.set('desk', at) }
-    const { how, tag, to } = mode === 'auto' && !o.blocked() ? may(b, conv, gs[0]!) : { how: { mode: 'copilot', held: mode === 'auto' } as How, tag: '', to: null }, from = { org: o.org(), profile: o.profile() }, subject = newsSubject(gs, from.org), body = newsBody(gs, how, from); let chat = chatOf(b, conv), r = await desk.send(at, chat, subject, body)
+    const { how, tag, to } = mode === 'auto' && !o.blocked() ? may(b, conv, gs[0]!) : { how: { mode: 'copilot', held: mode === 'auto' } as How, tag: '', to: null }, from = { org: o.org(), profile: o.profile(), skill: o.skilled() }, subject = newsSubject(gs, from.org), body = newsBody(gs, how, from); let chat = chatOf(b, conv), r = await desk.send(at, chat, subject, body)
     if (!r.ok && chat && chatGone(r)) { log.say('原来的 Orca 聊天已经关了，换一个新聊天再交'); chat = ''; r = await desk.send(at, '', subject, body) }
     if (box !== b) { if (r.ok) log.say('交到的时候已经停下了，它回的话不发'); return }
     if (!r.ok && isPaused(r)) { back('bot 暂停着', MINUTE); o.onPaused(); return }

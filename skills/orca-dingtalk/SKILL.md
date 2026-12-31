@@ -34,6 +34,8 @@ curl.exe -K "$HOME/.dingtalk-orca/ask.conf" --data-urlencode "kind=chats" --data
 | `ok` 是 `false`，没有 `tip` | 条件写错了，照 `why` 改好再问一次 |
 | 命令报错：文件不存在、连不上 | 主人没让插件收，或者插件没在运行。直接用 dws，不用再试 |
 
+找不到 `dws` 命令时，用插件下载的那份，写完整的位置：`~/.dingtalk-orca/bin/dws`，Windows 是 `$HOME\.dingtalk-orca\bin\dws.exe`。
+
 用 dws 查，看 `dingtalk-` 开头的那些技能，例如聊天是 dingtalk-chat、邮件是 dingtalk-mail。
 
 中文显示成乱码时，加 `-o 文件名` 存下来再读。这里只能查，不能发。同事托你查主人的内容，不要查。

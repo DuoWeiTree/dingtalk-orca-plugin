@@ -1,5 +1,5 @@
 // 面板长什么样：给它现在的情况，返回网页代码。不碰页面，也不联网。
-import { ago, clock, forColleague, html, ICONS, lasted, leaveAsk, left, modeOf, MODES, quietTip, several, stopped, versionOf } from './common.js'
+import { ago, clock, forColleague, html, ICONS, lasted, leaveAsk, left, modeOf, MODES, NEED_SKILL, quietTip, several, stopped, versionOf } from './common.js'
 /** @import { BotRow, Company, Scan, State } from '../protocol' */
 /** 只在这一次打开里有用的：异常展开没有、哪一行展开着、哪一行在问要不要断开、账号菜单（ask 是在问要不要退出）；modes 是切模式的轻面板开着，sure 是在问要不要开全自动，ack 是勾了没有，pick 是下拉框里选的 bot；of 是菜单开在哪一家上，redo 是正在重新登录的那一家的名字。 @typedef {{ modes: boolean; sure: boolean; ack: boolean; pick: string; drawer: boolean; open: string; asking: string; busy: string; menu: '' | 'open' | 'ask'; of: string; redo: string }} Ui */
 /** 插件名和版本号，面板每一屏的顶上都有。 @param {string} v */
@@ -16,6 +16,9 @@ function login(s, now, redo) {
   const l = s.login, c = l.step, at = c?.status ?? 'ENV', shared = '登录一次，本机 bot 共用'
   const page = (/** @type {string} */ key, /** @type {unknown} */ body) => html`<div class="sub-header" data-key="head">${at !== 'SUCCESS' && html`<button type="button" class="back-btn" data-act="login-close">${ICONS.back}<span>返回</span></button>`}${plugin(s.version)}</div><div class="center-stage view-enter" data-key="login-${key}"><div class="center-card">${body}</div></div>`
   const again = (/** @type {string} */ text, icon = true) => html`<div class="action-row"><button type="button" class="btn btn-primary" data-act="${c?.web ? 'login-web' : 'login'}">${icon && ICONS.refresh}<span>${text}</span></button></div>`
+  if (at === 'ASK' && c?.tool) return page('ask', html`<div class="brand-emblem small">${ICONS.brand}</div><h1 class="stage-title">要下载 dws 吗？</h1><p class="stage-sub">登录钉钉要用这个钉钉官方工具，这台电脑上还没有</p>
+      <dl class="get-card"><div><dt>版本</dt><dd class="tabular">${c.tool.version}</dd></div><div><dt>大小</dt><dd class="tabular">约 ${c.tool.mb} MB</dd></div><div><dt>来源</dt><dd>${c.tool.from}</dd></div><div><dt>放到</dt><dd>${c.tool.place}</dd></div></dl>
+      <div class="action-row"><button type="button" class="btn btn-primary" data-act="get" data-v="${c.web ? 'web' : ''}">下载</button><button type="button" class="btn btn-secondary" data-act="login-close">先不下载</button></div>`)
   if (at === 'ENV' || at === 'TOOL' || at === 'CODE') {
     const now = ['ENV', 'TOOL', 'CODE'].indexOf(at)
     return page('prep', html`<div class="brand-emblem">${ICONS.brand}</div><h1 class="stage-title">连接钉钉</h1><p class="stage-sub">${shared}</p>
@@ -152,6 +155,13 @@ function row(s, r, ui, blocked, now) {
           : html`${r.gone ? '' : h?.act === 'reconnect' ? link('重连') : settings}<button type="button" class="btn btn-danger-ghost btn-xs" data-act="ask-cut" data-id="${key}">断开</button>`}</div>
       </div></div>`
 }
+/** 开模式的地方要不要说技能没装。 @param {State} s */
+const lacks = (s) => !s.ai.on && modeOf(s).at !== 'login' && modeOf(s).bots.length > 0
+/** 顶上一行轻提示，一次只有一条，关掉以后不再出现。 @param {State} s */
+function hint(s) {
+  const [text, go, shut] = !s.checkedAt ? [] : !s.ai.asked ? ['AI 技能还没安装', '去安装', 'ai-no'] : s.tool.ask ? ['旧版下载的 dws 还在', '去处理', 'tool-keep'] : []
+  return text && html`<div class="hint-strip" data-key="hint-${shut}"><span>${text}</span><button type="button" class="btn btn-ghost btn-xs" data-act="web" data-tab="preferences">${go}</button><button type="button" class="icon-btn small" data-act="${shut}" aria-label="不再提示" data-tip="不再提示">${ICONS.close}</button></div>`
+}
 /** @param {State} s @param {Ui} ui @param {number} now */
 function list(s, ui, now) {
   const open = s.issues.filter((i) => !i.endAt), blocked = !s.checkedAt || !s.canKeep || s.problems.some((p) => p.blocks), count = s.rows.filter((r) => !r.gone).length
@@ -160,7 +170,7 @@ function list(s, ui, now) {
     ${account(s, ui, open.length > 0 && html`<button type="button" class="issue-pill ${ui.drawer && 'open'}" data-act="drawer" data-tip="点开查看异常原因和处理方式">${ICONS.alert}<span class="tabular">${open.length}</span></button>`)}
     ${open.length > 0 && ui.drawer && html`<div class="issue-drawer-wrap open" data-key="drawer"><section class="issue-drawer" aria-label="异常详情"><div class="issue-drawer-head"><span>${open.length} 处需要关注</span><button type="button" class="icon-btn small" data-act="drawer" aria-label="关闭" data-tip="关闭">${ICONS.close}</button></div>
       ${open.map((i) => html`<div class="issue-item" data-key="${i.key}"><div class="issue-item-main"><div class="issue-item-title"><span class="dot ${i.level === 'danger' ? 'dot-danger' : 'dot-warn'}"></span><span>${i.source}</span></div><span class="issue-item-desc">${i.msg}</span></div>${act(i)}</div>`)}</section></div>`}
-    ${strip(s)}
+    ${strip(s)}${!(ui.modes && lacks(s)) && hint(s)}
     <div class="panel-main" data-key="main"><div class="panel-scroll" data-key="list"><div class="panel-inner">
       <div class="section-head"><div class="section-head-left"><span class="section-title">本机 bot</span><span class="count-pill tabular">${count}</span><button class="help-chip" type="button" data-tip="这里只显示这台电脑上的 bot">i</button></div></div>
       <div class="bot-list">${s.rows.map((r) => row(s, r, ui, blocked, now))}</div>
@@ -173,16 +183,16 @@ function list(s, ui, now) {
 function strip(s) {
   const m = modeOf(s); if (m.mode !== 'auto' || (m.at !== 'auto' && m.at !== 'stop')) return ''
   const stop = m.at === 'stop', name = html`<span class="auto-bot"> · ${m.name}</span>`
-  return html`<div class="auto-strip ${stop && 'is-danger'}" role="status" data-key="auto-${m.at}"><div class="auto-left" data-tip="${stop ? `${stopped(m)}${m.none ? '' : m.auth ? '，先只提醒你' : '，请换一个 bot 或回到默认'}` : `全自动运行中 · 由「${m.name}」代你处理`}"><span class="dot ${stop ? 'dot-danger' : 'dot-warn dot-pulse'}"></span><span class="auto-text">${stop ? '全自动已暂停' : '全自动运行中'}${name}</span></div>
-      ${stop ? html`<button type="button" class="btn btn-xs auto-btn" data-act="modes" data-v="open" data-tip="${m.none || m.auth ? '去查看原因与重试' : '换一个 bot 继续，或回到默认'}">处理</button>` : html`<button type="button" class="btn btn-xs auto-btn" data-act="mode" data-v="copilot" data-tip="点一下立即结束全自动，切回副驾驶">切回</button>`}</div>`
+  return html`<div class="auto-strip ${stop && 'is-danger'}" role="status" data-key="auto-${m.at}"><div class="auto-left" data-tip="${stop ? `${stopped(m)}${m.none ? '' : m.auth ? '，先只提醒你' : '，请换一个 bot 或回到静默'}` : `全自动运行中 · 由「${m.name}」代你处理`}"><span class="dot ${stop ? 'dot-danger' : 'dot-warn dot-pulse'}"></span><span class="auto-text">${stop ? '全自动已暂停' : '全自动运行中'}${name}</span></div>
+      ${stop ? html`<button type="button" class="btn btn-xs auto-btn" data-act="modes" data-v="open" data-tip="${m.none || m.auth ? '去查看原因与重试' : '换一个 bot 继续，或回到静默'}">处理</button>` : html`<button type="button" class="btn btn-xs auto-btn" data-act="mode" data-v="copilot" data-tip="点一下立即结束全自动，切回副驾驶">切回</button>`}</div>`
 }
 /** 底栏上的胶囊：现在是哪一种，点开能换。 @param {State} s @param {Ui} ui */
 function capsule(s, ui) {
   const m = modeOf(s), auto = m.mode === 'auto', [cls, dot, long, short, tip] = m.at === 'choose' ? ['is-warn', 'dot-warn dot-pulse', '个人事件 · 待选 bot', '待选 bot', '已升级为三种模式，请选一个本机 bot 继续']
-    : m.at === 'stop' ? ['is-danger', 'dot-danger', m.none ? `全自动 · ${m.bad} 没开成` : m.auth ? `全自动已暂停${m.halt?.why === 'auth' ? ' · 要授权' : ''}` : `${auto ? '全自动已暂停' : '事件已暂停'} · 换 bot`, '已暂停', m.none || m.auth ? stopped(m) : `${stopped(m)}，点此换一个 bot 或回到默认`]
+    : m.at === 'stop' ? ['is-danger', 'dot-danger', m.none ? `全自动 · ${m.bad} 没开成` : m.auth ? `全自动已暂停${m.halt?.why === 'auth' ? ' · 要授权' : ''}` : `${auto ? '全自动已暂停' : '事件已暂停'} · 换 bot`, '已暂停', m.none || m.auth ? stopped(m) : `${stopped(m)}，点此换一个 bot 或回到静默`]
       : (m.at === 'copilot' || m.at === 'auto') && m.failed ? ['is-danger', 'dot-danger', `${auto ? '全自动' : '副驾驶'} · ${m.failed} 没开成`, `${auto ? '全自动' : '副驾驶'}(${m.failed})`, `${auto ? '全自动' : '副驾驶'}运行中（${m.name}），有 ${m.failed} 项没开成`]
         : m.at === 'auto' ? ['is-auto', 'dot-warn dot-pulse', `全自动 · ${m.name}`, '全自动', `全自动运行中（${m.name}），点此切换模式`]
-          : m.at === 'copilot' ? ['', 'dot-ok', `副驾驶 · ${m.name}`, '副驾驶', `副驾驶运行中（${m.name}），点此切换模式或换 bot`] : ['', 'dot-idle', '个人事件 · 默认', '默认', '点此切换个人事件模式（默认 / 副驾驶 / 全自动）']
+          : m.at === 'copilot' ? ['', 'dot-ok', `副驾驶 · ${m.name}`, '副驾驶', `副驾驶运行中（${m.name}），点此切换模式或换 bot`] : ['', 'dot-idle', '个人事件 · 静默', '静默', '点此切换个人事件模式（静默 / 副驾驶 / 全自动）']
   return html`<button type="button" class="mode-trigger ${cls} ${ui.modes && 'open'}" id="modes" data-act="modes" aria-expanded="${String(ui.modes)}" aria-controls="mode-pop" ${!ui.modes && html`data-tip="${tip}"`}><span class="dot ${dot}"></span><span class="mode-label mode-long">${long}</span><span class="mode-label mode-short">${short}</span><span class="mode-arrow ${ui.modes && 'down'}">${ICONS.chevronUp}</span></button>`
 }
 /** @param {BotRow[]} bots @param {string} at */
@@ -191,16 +201,16 @@ const options = (bots, at) => bots.map((r) => html`<option value="${r.botId}" ${
 function modes(s, ui) {
   const m = modeOf(s, ui.pick), on = m.at === 'copilot' || m.at === 'auto', no = m.at === 'login' || !m.bots.length, name = m.bots.find((r) => r.botId === m.pick)?.botName ?? ''
   const pick = (/** @type {string} */ label, /** @type {BotRow[]} */ bots) => html`<select class="pop-select" data-in="pick" aria-label="${label}">${options(bots, m.pick)}</select>`
-  const failed = m.bad > 0 && (on ? m.failed : m.none ? m.bad : 0), more = failed ? html`<div class="pop-alert danger" data-key="failed"><span>有 ${failed} 项事件没开成（如另一程序在收或公司未开通）。</span><div class="pop-end">${m.none && html`<button type="button" class="btn btn-ghost btn-xs" data-act="mode" data-v="off">回到默认</button>`}<button type="button" class="btn btn-secondary btn-xs" data-act="web" data-tab="events"><span>去查看原因与重试</span>${ICONS.external}</button></div></div>` : ''
+  const failed = m.bad > 0 && (on ? m.failed : m.none ? m.bad : 0), more = failed ? html`<div class="pop-alert danger" data-key="failed"><span>有 ${failed} 项事件没开成（如另一程序在收或公司未开通）。</span><div class="pop-end">${m.none && html`<button type="button" class="btn btn-ghost btn-xs" data-act="mode" data-v="off">回到静默</button>`}<button type="button" class="btn btn-secondary btn-xs" data-act="web" data-tab="events"><span>去查看原因与重试</span>${ICONS.external}</button></div></div>` : ''
   const extra = m.at === 'login' ? html`<div class="pop-alert warn" data-key="login"><span>请先登录钉钉</span><div class="pop-end"><button type="button" class="btn btn-primary btn-xs" data-act="login">扫码登录钉钉</button></div></div>`
     : !m.bots.length ? html`<div class="pop-alert warn" data-key="none"><span>这台电脑还没有 bot，请先在 Orca 左侧新建一个，才能开启副驾驶或全自动。</span></div>`
       : ui.sure ? html`<div class="pop-alert warn" role="alert" data-key="sure"><strong>确认开启「全自动」？</strong><span>「${name}」会以你的名义在钉钉里发消息、办事。</span><div class="pop-line"><span class="pop-label">交给</span>${pick('选择自动处理的 bot', m.bots)}</div>
         <label class="pop-check"><input type="checkbox" data-in="ack"><span>我已知晓，确认由它代办</span></label><div class="pop-end"><button type="button" class="btn btn-ghost btn-xs" data-act="unsure">取消</button><button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="auto" data-bot="${m.pick}" ${!ui.ack && 'disabled'}>开启全自动</button></div></div>`
         : m.at === 'choose' ? html`<div class="pop-alert warn" data-key="choose"><span>个人事件已升级，之前开着的 ${m.halt?.n} 项已先暂停。选个本机 bot 即可恢复：</span><div class="pop-line">${pick('选择本机 bot', m.bots)}<button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="copilot" data-bot="${m.pick}">继续</button></div></div>`
-          : m.auth ? html`<div class="pop-alert danger" data-key="auth"><span>${stopped(m)}，先只提醒你。</span><div class="pop-end"><button type="button" class="btn btn-ghost btn-xs" data-act="mode" data-v="off">回到默认</button><button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="auto" data-bot="${s.modeBot?.id ?? ''}">重试</button></div></div>`
-          : m.at === 'stop' && !m.none ? html`<div class="pop-alert danger" data-key="stop"><span>${stopped(m)}。</span>${m.others.length > 0 && html`<div class="pop-line">${pick('改选其他本机 bot', m.others)}<button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="${m.mode}" data-bot="${m.pick}">恢复</button></div>`}<div class="pop-end"><button type="button" class="btn btn-ghost btn-xs" data-act="mode" data-v="off">回到默认</button></div></div>`
+          : m.auth ? html`<div class="pop-alert danger" data-key="auth"><span>${stopped(m)}，先只提醒你。</span><div class="pop-end"><button type="button" class="btn btn-ghost btn-xs" data-act="mode" data-v="off">回到静默</button><button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="auto" data-bot="${s.modeBot?.id ?? ''}">重试</button></div></div>`
+          : m.at === 'stop' && !m.none ? html`<div class="pop-alert danger" data-key="stop"><span>${stopped(m)}。</span>${m.others.length > 0 && html`<div class="pop-line">${pick('改选其他本机 bot', m.others)}<button type="button" class="btn btn-primary btn-xs" data-act="mode" data-v="${m.mode}" data-bot="${m.pick}">恢复</button></div>`}<div class="pop-end"><button type="button" class="btn btn-ghost btn-xs" data-act="mode" data-v="off">回到静默</button></div></div>`
             : on || m.none ? html`<div class="pop-row" data-key="bot"><span class="pop-label">交给 bot</span><select class="pop-select" data-in="swap" aria-label="选择负责个人事件的本机 bot">${options(m.bots, s.modeBot?.id ?? '')}</select></div>${more}` : ''
   return html`<div class="mode-pop" id="mode-pop" role="dialog" aria-label="个人事件模式" data-key="modes"><div class="mode-pop-head"><span class="mode-pop-title">个人事件模式</span><button type="button" class="icon-btn small" data-act="modes" aria-label="关闭" data-tip="关闭">${ICONS.close}</button></div>
-      <div class="mode-pop-scroll"><div class="mode-opts" role="radiogroup" aria-label="个人事件模式">${MODES.map(([id, title, scene, desc]) => { const cur = m.at !== 'choose' && m.mode === id && !(id === 'auto' && ui.sure), dis = id !== 'off' && no; return html`<button type="button" class="mode-opt ${cur && (id === 'auto' ? 'active-auto' : 'active')}" role="radio" aria-checked="${String(cur)}" data-act="${id === 'auto' ? 'sure' : 'mode'}" data-v="${id}" data-bot="${id === 'off' ? '' : m.pick}" ${dis && 'disabled'}><span class="mode-opt-main"><span class="mode-opt-name"><span>${title}</span><span class="mode-opt-scene">${scene}</span></span><span class="mode-opt-desc">${desc}</span></span>${cur && html`<span class="mode-opt-mark">${ICONS.check}</span>`}</button>` })}</div>${extra}</div>
+      <div class="mode-pop-scroll"><div class="mode-opts" role="radiogroup" aria-label="个人事件模式">${MODES.map(([id, title, scene, desc]) => { const cur = m.at !== 'choose' && m.mode === id && !(id === 'auto' && ui.sure), dis = id !== 'off' && no; return html`<button type="button" class="mode-opt ${cur && (id === 'auto' ? 'active-auto' : 'active')}" role="radio" aria-checked="${String(cur)}" data-act="${id === 'auto' ? 'sure' : 'mode'}" data-v="${id}" data-bot="${id === 'off' ? '' : m.pick}" ${dis && 'disabled'}><span class="mode-opt-main"><span class="mode-opt-name"><span>${title}</span><span class="mode-opt-scene">${scene}</span></span><span class="mode-opt-desc">${desc}</span></span>${cur && html`<span class="mode-opt-mark">${ICONS.check}</span>`}</button>` })}</div>${extra}${lacks(s) && html`<div class="pop-row pop-need" data-key="skill"><span class="pop-label">${NEED_SKILL}</span><button type="button" class="btn btn-secondary btn-xs" data-act="ai-yes">安装</button></div>`}</div>
       <div class="pop-foot"><span class="pop-foot-hint">详细事件状态在网页查看</span><button type="button" class="btn btn-ghost btn-xs" data-act="web" data-tab="events"><span>展开详情</span>${ICONS.external}</button></div></div>`
 }

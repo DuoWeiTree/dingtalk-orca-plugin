@@ -55,14 +55,14 @@ type Fail = { why: string; hold: boolean; conflict: boolean; clear: number }
 type Lane = { kind: Kind; name: string; run: Listener | null; alone: boolean; up: boolean; /** 这一次什么时候连上的，0 是还没连上过。 */ upAt: number; /** 收着的时候断的，从几点断到现在；没断就是 0。 */ outAt: number; used: number; tries: number; until: number; base: string; drops: number; again: NodeJS.Timeout | undefined; lost: NodeJS.Timeout | undefined; settle: () => void; halt: AbortController }
 /** 默认：不收。副驾驶：都收，只提醒主人。全自动：都收，bot 自己判断，回复由插件用主人的名义发。 */
 export type Mode = 'off' | 'copilot' | 'auto'
-export const MODE_NAMES: Record<Mode, string> = { off: '默认', copilot: '副驾驶', auto: '全自动' }
+export const MODE_NAMES: Record<Mode, string> = { off: '静默', copilot: '副驾驶', auto: '全自动' }
 export const isMode = (v: unknown): v is Mode => typeof v === 'string' && Object.hasOwn(MODE_NAMES, v)
 /** 该监听却没在办事的原因。paused：bot 暂停了，事件照收，先攒着；gone：bot 没了，已经停了；choose：从上一版升级来的，还没选过 bot，n 是原来开着几种；auth、denied：钉钉要先授权、公司不让，发不了，事件照收，只提醒。 */
 export type Halt = { why: 'paused' | 'gone' | 'choose' | 'auth' | 'denied' | 'self'; mode: Mode; name: string; n: number }
 /** 照这个来收：哪种模式、交给哪个 bot。 */
 export type Plan = { mode: 'copilot' | 'auto'; bot: { id: string; name: string } }
 export type Events = ReturnType<typeof createEvents>
-export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void; /** 登录还能不能用。 */ usable: () => boolean; /** 整台电脑上主人关掉的那几种。 */ shut: () => Kind[]; /** 选的 bot 没了。 */ gone: () => void; /** 「邮箱助手」的一条私聊，几家收到的邮件里有没有同一封。 */ letter: (c: Chat) => { hit: boolean; says: string }; /** 查到一封邮件的标题了。 */ titled: () => void; /** 登录着几家时是这一家的叫法，只有一家就是空的。 */ org: () => string; /** 别家已经存了同一条没有，是的话返回原因。 */ twin: (m: Msg) => string; /** 这件事别家已经提醒过没有，是的话返回是哪家；没有就算这一家提醒的。 */ already: (what: string, at: number) => string; /** 补来的这一条，退出了的哪家已经提醒过；没有就是空的。 */ told: (m: Msg) => string; /** 写给 bot 看的「公司:人」，它用 dws 时照着写。写不了就是空的。 */ profile: () => string }) {
+export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void; /** 登录还能不能用。 */ usable: () => boolean; /** 整台电脑上主人关掉的那几种。 */ shut: () => Kind[]; /** 选的 bot 没了。 */ gone: () => void; /** 「邮箱助手」的一条私聊，几家收到的邮件里有没有同一封。 */ letter: (c: Chat) => { hit: boolean; says: string }; /** 查到一封邮件的标题了。 */ titled: () => void; /** 登录着几家时是这一家的叫法，只有一家就是空的。 */ org: () => string; /** 别家已经存了同一条没有，是的话返回原因。 */ twin: (m: Msg) => string; /** 这件事别家已经提醒过没有，是的话返回是哪家；没有就算这一家提醒的。 */ already: (what: string, at: number) => string; /** 补来的这一条，退出了的哪家已经提醒过；没有就是空的。 */ told: (m: Msg) => string; /** 写给 bot 看的「公司:人」，它用 dws 时照着写。写不了就是空的。 */ profile: () => string; /** bot 找得到 orca-dingtalk 技能没有。 */ skilled: () => boolean }) {
   const { log } = o, lanes = ALL.map((kind): Lane => ({ kind, name: `收${KINDS[kind].name}`, run: null, alone: false, up: false, upAt: 0, outAt: 0, used: 0, tries: 0, until: 0, base: '', drops: 0, again: undefined, lost: undefined, settle: () => {}, halt: new AbortController() })), laneOf = (k: Kind): Lane => lanes[ALL.indexOf(k)]!
   let who: Account | null = null, box: Inbox | null = null, boxWhy = '', paused = false, dead = false, trimmed = 0
   /** 想开着的；没开成的；点开以后还没有收成过的（all 是进副驾驶时一起开的）。试完了还是没开成，开关回到关，下次启动不会自己去开。 */
@@ -80,7 +80,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   let mode: Mode = 'off', bot: { id: string; name: string } | null = null
   /** 开着哪几种。切回默认以后也留着，下次进来照旧；「-」是一种都不要。 */
   const remember = (): void => { box?.set('kinds', [...want].join(',') || '-') }
-  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, send, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: o.gone, org: o.org, profile: o.profile, letter: o.letter })
+  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, send, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: o.gone, org: o.org, profile: o.profile, skilled: o.skilled, letter: o.letter })
   /** 哪些是主人自己发的。认准了，停着的全自动接着做。 */
   const me = createMe({ log, box: () => box, who: () => who, ask, changed: () => { changed(); pilot.kick() } })
   function fail(k: Kind, why: string, x: Partial<Fail> = {}): void {
@@ -421,7 +421,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     /** 换一种。副驾驶和全自动必须有 bot；已经开着时也用来换 bot。换成全自动要主人确认过。 */
     async choose(to: Mode, b: { id: string; name: string } | null, agreed = false): Promise<Done> {
       const off = !!box?.get('need') || !!(bot && o.bot(bot.id)?.paused); if (!who) return no('请先登录钉钉'); if (to !== 'auto') pilot.quiet(true) // 马上不再发，不等前面排着的做完
-      if (to === 'off') { await leave(''); return mode === 'off' ? { ok: true, message: off ? '已回到「默认」模式' : '个人事件已切回「默认」' } : no('没成，请看日志') }
+      if (to === 'off') { await leave(''); return mode === 'off' ? { ok: true, message: off ? '已回到「静默」模式' : '个人事件已切回「静默」' } : no('没成，请看日志') }
       if (!b) { pilot.quiet(false); return no('请先选一个 bot') } if (mode === to && bot?.id === b.id) { if (to !== 'auto' || !box) return { ok: true, message: '' }; if (!box.get('auth')) { if (box.self()) return { ok: true, message: '' }; return { ok: true, message: await me.look(true) ? '认准了，全自动已恢复' : `${UNSURE}，会接着认` } } const m = await probe(); return { ok: true, message: m || '授权好了，全自动已恢复' } } if (to === 'auto' && !agreed) return no('全自动要先确认'); const from = mode, need = box?.get('need')
       const now = who, r = await turn('开始监听', async () => {
         if (who !== now || dead) return ''; if (!box) try { await enter(now) } catch (e) { return (e as Error).message }

@@ -31,16 +31,16 @@ test('只认最外面那个 dws.exe：带着别的路径的不要；没有就说
   await bad(zip([{ name: '../../dws.exe', body: EXE }, { name: 'x/dws.exe', body: EXE }, { name: 'C:\\dws.exe', body: EXE }, { name: '/dws.exe', body: EXE }]), /没有登录工具/, /里面没有 dws\.exe/)
   const l = log(); await assert.rejects(takeOut(npmPack('dws.7z', EXE), 'dws.exe', l.l), /没有登录工具/); assert.match(l.all(), /没有 assets 里的 zip 或 tar\.gz/)
 })
-test('从镜像下载一个 zip 的包，装到默认位置，运行得了；旁边不留别的文件', async () => {
+test('从镜像下载一个 zip 的包，装到插件自己的文件夹，运行得了；旁边不留别的文件', async () => {
   const old = process.env.HOME, home = tmp(), d = fakeDws(), l = log(), m = await fakeMirror(d.code, { name: ZIP, body: zip([README, { name: '../跑出去', body: 'x' }, { name: 'dws', body: d.code }]) }); process.env.HOME = home
   try {
-    const at = await installDws({ ...DEFAULTS, npmBase: m.base }, l.l, new AbortController().signal); assert.equal(at, path.join(home, '.local/bin/dws')); assert.equal(readFileSync(at, 'utf8'), d.code); assert.equal(statSync(at).mode & 0o777, 0o755); assert.deepEqual([readdirSync(path.dirname(at)), readdirSync(home), existsSync(path.join(home, '.local/跑出去'))], [['dws'], ['.local'], false])
-    assert.match(l.all(), /下载登录工具成功：127\.0\.0\.1:\d+\/p\.tgz，HTTP 200，\d+ 字节，\d+ms[\s\S]*取出登录工具成功[\s\S]*登录工具装好了/)
+    const at = await installDws({ ...DEFAULTS, npmBase: m.base }, l.l, new AbortController().signal); assert.equal(at, path.join(home, '.dingtalk-orca/bin/dws')); assert.equal(readFileSync(at, 'utf8'), d.code); assert.equal(statSync(at).mode & 0o777, 0o755); assert.deepEqual([readdirSync(path.dirname(at)), readdirSync(home), existsSync(path.join(home, '.dingtalk-orca/跑出去'))], [['dws'], ['.dingtalk-orca'], false])
+    assert.match(l.all(), /下载登录工具成功：127\.0\.0\.1:\d+\/dingtalk-workspace-cli-\S+-1\.0\.74\.tgz，HTTP 200，\d+ 字节，\d+ms[\s\S]*校验对了[\s\S]*取出登录工具成功[\s\S]*登录工具装好了/)
   } finally { process.env.HOME = old; m.close() }
 })
 test('下载不成：一直不回应是超时，端口没开是连不上，日志里分得清，都写着连的是谁、等了多久', async () => {
   const own = AbortSignal.timeout, srv = http.createServer(() => { /* 一直不回应 */ }); await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok)); const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`, old = process.env.HOME; process.env.HOME = tmp()
   const go = async (): Promise<string> => { const l = log(); await assert.rejects(installDws({ ...DEFAULTS, npmBase: base }, l.l, new AbortController().signal), (e) => e instanceof Offline); return l.all() }
-  try { AbortSignal.timeout = () => own.call(AbortSignal, 60); assert.match(await go(), /第 2 次失败：127\.0\.0\.1:\d+\/dingtalk-workspace-cli-\S+\/latest，\d+ms，TimeoutError/); AbortSignal.timeout = own; srv.closeAllConnections(); srv.close(); const s = await go(); assert.match(s, /第 2 次失败：127\.0\.0\.1:\d+\/\S+，\d+ms，TypeError: fetch failed.*ECONNREFUSED/); assert.ok(!s.includes('TimeoutError')) }
+  try { AbortSignal.timeout = () => own.call(AbortSignal, 60); assert.match(await go(), /第 2 次失败：127\.0\.0\.1:\d+\/dingtalk-workspace-cli-\S+\.tgz，\d+ms，TimeoutError/); AbortSignal.timeout = own; srv.closeAllConnections(); srv.close(); const s = await go(); assert.match(s, /第 2 次失败：127\.0\.0\.1:\d+\/\S+，\d+ms，TypeError: fetch failed.*ECONNREFUSED/); assert.ok(!s.includes('TimeoutError')) }
   finally { AbortSignal.timeout = own; process.env.HOME = old; srv.close() }
 })

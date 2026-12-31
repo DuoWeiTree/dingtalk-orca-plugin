@@ -50,7 +50,7 @@ export function overall(problems: Problem[], all: (Health & { bot: string })[], 
   const s = (tone: Overall['tone'], text: string, tip: string): Overall => ({ tone, text: `钉钉：${text}`, tip: [`钉钉：${tip}`, ...why].join('；') }), h = p.halt, gone = h?.why === 'gone' ? '已被删除' : '已暂停'
   if (h?.why === 'auth' || h?.why === 'denied') return s('danger', '全自动已暂停', `${h.why === 'auth' ? '钉钉要你先授权' : '公司的钉钉不让这样做'}，全自动已暂停，先只提醒你，请打开设置页重试`)
   if (h?.why === 'self') return s('danger', '全自动已暂停', '还没认准哪些消息是你自己发的，全自动已暂停，先只提醒你，认准了会自己恢复')
-  if (h && h.why !== 'choose') return h.mode === 'auto' ? s('danger', '全自动已暂停', `「${h.name}」${gone}，全自动已暂停，请换一个 bot 或回到默认`) : s('danger', '个人事件已暂停', `「${h.name}」${gone}，个人事件已暂停，请换一个 bot 或回到默认`)
+  if (h && h.why !== 'choose') return h.mode === 'auto' ? s('danger', '全自动已暂停', `「${h.name}」${gone}，全自动已暂停，请换一个 bot 或回到静默`) : s('danger', '个人事件已暂停', `「${h.name}」${gone}，个人事件已暂停，请换一个 bot 或回到静默`)
   if (auto && p.dead) return s('danger', '全自动已暂停', `有 ${p.failed} 项事件没开成，请打开设置页查看并重试`)
   if (bad) return s('danger', `${bad} 处要处理`, '点一下打开面板')
   if (p.expired) return s('danger', `${p.expired} 家登录过期`, `${p.expired} 家公司的登录过期了，别家不受影响，请打开面板重新登录`)
@@ -62,5 +62,5 @@ export function overall(problems: Problem[], all: (Health & { bot: string })[], 
   const linked = n ? `，当前连着 ${n} 个机器人` : ''
   if (p.mode === 'copilot') return s('neutral', n ? `副驾驶 · 连着 ${n} 个` : '副驾驶', `副驾驶运行中（${p.bot}）${linked}`)
   if (n) return s('neutral', `连着 ${n} 个`, `${p.in ? '已登录' : '未登录'}${linked}`)
-  return p.in ? s('neutral', '已登录', '已登录，个人事件为默认模式') : s('neutral', '未登录', '尚未登录钉钉账号，点击打开面板扫码登录')
+  return p.in ? s('neutral', '已登录', '已登录，个人事件为静默模式') : s('neutral', '未登录', '尚未登录钉钉账号，点击打开面板扫码登录')
 }

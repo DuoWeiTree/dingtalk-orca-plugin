@@ -16,8 +16,8 @@ async function open(job) {
   if (!orca.shell) { toast(d.message); return }
   const r = await orca.shell.openExternal(d.url); if (!r.opened && r.reason !== 'cancelled') toast(d.message)
 }
-/** 开始登录。web 是在浏览器里登录，不是就出二维码。 @param {boolean} web */
-const begin = async (web, redo = ui.redo) => { change({ menu: '', drawer: false, redo, ...SHUT }); const r = await ask('login.start', { web }); if (!r.ok && state?.view.at !== 'login') toast(r.message) }
+/** 开始登录。web 是在浏览器里登录，不是就出二维码；agreed 是点了「下载」。 @param {boolean} web */
+const begin = async (web, redo = ui.redo, agreed = false) => { change({ menu: '', drawer: false, redo, ...SHUT }); const r = await ask('login.start', { web, agreed }); if (!r.ok && state?.view.at !== 'login') toast(r.message) }
 /** @type {Record<string, (d: DOMStringMap, el: HTMLElement) => unknown>} */
 const acts = {
   copy: (d, el) => copy(d.text ?? '', el),
@@ -42,7 +42,8 @@ const acts = {
     const m = d.v ?? 'off', r = await ask('event.mode', { mode: m, botId: d.bot || state?.modeBot?.id || '', agreed: m === 'auto' }); if (!r.ok) return toast(r.message)
     shut(); toast(r.message)
   },
-  login: () => begin(false, state?.view.at === 'login' ? ui.redo : ''), 'login-web': () => begin(true), relogin: (d) => begin(false, d.org ?? ''),
+  login: () => begin(false, state?.view.at === 'login' ? ui.redo : ''), 'login-web': () => begin(true), get: (d) => begin(d.v === 'web', ui.redo, true),
+  'ai-yes': async () => { const r = await ask('ai.set', { install: true }); toast(r.message) }, 'ai-no': async () => { const r = await ask('ai.set', { install: false }); if (!r.ok) toast(r.message) }, 'tool-keep': async () => { const r = await ask('tool.keep'); if (!r.ok) toast(r.message) }, relogin: (d) => begin(false, d.org ?? ''),
   'login-close': () => ask('login.close'), 'login-open': () => open(ask('login.open')),
   'login-out': async () => { const r = await ask('login.out', ui.of ? { key: ui.of } : {}); change({ menu: '' }); toast(r.message) }
 }
@@ -63,7 +64,7 @@ mount.addEventListener('click', async (e) => {
   if (ui.menu && e.target instanceof Element && !e.target.closest('.popover-menu,[data-act=menu]')) change({ menu: '' }) // 点别处就收起账号菜单
   const el = e.target instanceof Element ? e.target.closest('[data-act]') : null; if (ui.modes && e.target instanceof Element && !e.target.closest('.mode-pop,[data-act=modes]')) { if (el) change(SHUT); else shut() } // 点外面也收起
   if (!(el instanceof HTMLButtonElement) || el.disabled) return
-  const name = el.dataset.act ?? '', slow = ['cut', 'retry', 'login-out', 'mode', 'prefer', 'company-retry'].includes(name); if (slow && running) return
+  const name = el.dataset.act ?? '', slow = ['cut', 'retry', 'login-out', 'mode', 'prefer', 'company-retry', 'ai-no', 'tool-keep'].includes(name); if (slow && running) return
   if (slow) { running = true; el.disabled = true }
   try { await acts[name]?.(el.dataset, el) } catch (x) { failed(x) } finally { if (slow) { running = false; el.disabled = false } }
 })

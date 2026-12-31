@@ -1,25 +1,48 @@
-// dws：钉钉官方的命令行程序，登录和 bot 用钉钉都靠它。电脑上已经有的就用那一份，不动它；没有才下载一份，放在官方的默认位置。
+// dws：钉钉官方的命令行程序，登录和 bot 用钉钉都靠它。电脑上已经有的就用那一份，不动它；没有时，人点了「下载」才下载写死的那一版，放在插件自己的文件夹里，不改 PATH。
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
 import type { Options } from './fields'
-import { userHome } from './home'
+import { homePaths, userHome } from './home'
 import { explain, type Log } from './log'
 import { command, whole } from './shell'
 import { fromZip } from './unzip'
+// 插件会下载的那一版 dws：版本、大小、校验值都写死在这里，不取「最新」，也不信下载时对方给的校验值。
+// 校验值 2026-12-31 从 registry.npmjs.org 和 registry.npmmirror.com 各取一次，两边写的一样；六个包从两边都下载下来自己算过，也一样。换版本时照样各取一次。
+export const DWS_VERSION = '1.0.74'
+export type Pack = { /** npm 包的大小，字节。 */ size: number; /** 整个 npm 包的 SHA-512，十六进制，八位一组，比的时候去掉空格。 */ sha512: string }
+/** 系统-架构 → 包。没列出来的，dws 没有出。 */
+const PACKS: Record<string, Pack> = {
+  'linux-x64': { size: 21504707, sha512: 'f872801d 00eab1fb 5f9bae18 bbdb0001 08a23ebc 3d125519 fb7e114c 0debcd60 9bf936c4 8c19f0ba 62cc3389 0a34e2f9 be7274d1 f5747e34 5de399e0 ae592006' },
+  'linux-arm64': { size: 20107051, sha512: '77e1e1aa 254bcafd 28b04f9f 9f5f97c2 661e0c9e 0f26ebad bc29033b 34a38023 99a4e407 02083a18 c6fdd54e 023c411c 7f41d37e b5d2b697 a82fdbf9 d50af643' },
+  'darwin-x64': { size: 20993842, sha512: '95df792a 1e93558e 0c0fce74 d50e553c e7b18a73 612eb459 880db8ab 33f4c41f 9403f6bc 80f25221 dbdbbddc 126dd19c d8e16407 0dbf8ac8 962388a0 5e99dacd' },
+  'darwin-arm64': { size: 19069966, sha512: 'ba915207 069556b1 9fd1d5fe 76ad711e 5bec3520 51a04c25 819a656b 23a092bf accbd85e 987ee51d fcacda6f 19798f1a 2663e503 20e6ad74 a4baa6b8 21bc7ce2' },
+  'win32-x64': { size: 26733171, sha512: '9c9d8b13 e4a62f7b 4b869795 369f5bcf f03f1a13 3da0baa9 e9332554 e24868d5 278bc53f 3bfb2d75 0d70276b 04f96fff 10106eb9 920bbb23 d27a11c1 05394f64' },
+  'win32-arm64': { size: 20182943, sha512: '0a2ae766 6b7fc4bc 0041867a dc43d8fe 7bb7dac1 94f55322 30c7a136 38b60499 4fb173ca 7da3c03a 749aee91 03c45ae9 0b238a29 c1307127 914fa062 a64ae5c4' }
+}
+/** 换掉一个包，只给自动测试用：测试里的假包校验值不一样。 */
+export const usePack = (name: string, p: Pack): (() => void) => { const was = PACKS[name]; PACKS[name] = p; return () => { if (was) PACKS[name] = was; else delete PACKS[name] } }
+export const hostPack = `${process.platform}-${process.arch}`
+export const packFor = (name = hostPack): Pack | null => PACKS[name] ?? null
+/** 这一版 dws 自带的技能，还没装时先列给人看。装的时候以它真的写出来的为准。 */
+export const DWS_SKILLS = ['aicard', 'aisearch', 'aitable', 'calendar', 'chat', 'contact', 'doc', 'drive', 'event', 'mail', 'minutes', 'misc', 'shared', 'tag', 'todo', 'wiki'].map((x) => `dingtalk-${x}`)
 const WIN = process.platform === 'win32', NAMES = WIN ? ['dws.exe', 'dws.cmd'] : ['dws'], unzip = promisify(gunzip)
-/** 官方安装脚本的默认位置。Orca 启动时会把这个文件夹放进 PATH（Windows 也是），所以 bot 直接敲 dws 就找得到。 */
-export const defaultPlace = (): string => path.join(userHome(), '.local', 'bin', NAMES[0]!)
+/** 官方安装脚本的默认位置。0.4.2 和以前，插件下载的也放在这里。 */
+export const oldPlace = (): string => path.join(userHome(), '.local', 'bin', NAMES[0]!)
+/** 插件下载的放在这里，只有插件自己管。不在 PATH 里，要写完整的位置才叫得到。 */
+export const ownPlace = (): string => path.join(homePaths().root, 'bin', NAMES[0]!)
 const usable = (f: string): boolean => { try { accessSync(f, constants.X_OK); return statSync(f).isFile() } catch { return false } } // 找不到是正常情况，由调用的人统一说
-/** 设置里写了的 → 能直接运行的 → 默认位置 → 常见的 npm 位置（Orca 不一定把它们传给插件）。 */
+/** 统一目录的位置写错了时没有这一处，写错的事由启动检查去说。 */
+const ownDir = (): string[] => { try { return [path.dirname(ownPlace())] } catch { return [] } }
+/** 设置里写了的 → 能直接运行的 → 官方的默认位置 → 常见的 npm 位置（Orca 不一定把它们传给插件）→ 插件自己下载的。 */
 export function findDws(custom: string): string | null {
   if (custom) return usable(custom) ? custom : null
   const nvm = path.join(userHome(), '.nvm', 'versions', 'node'); let versions: string[] = []
   try { versions = existsSync(nvm) ? readdirSync(nvm).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })) : [] } catch { /* 读不了就当没有，还有别的地方可找 */ }
-  const dirs = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), path.dirname(defaultPlace()), ...versions.map((v) => path.join(nvm, v, 'bin')), ...['.npm-global/bin', '.volta/bin', '.local/share/pnpm', 'Library/pnpm'].map((d) => path.join(userHome(), d)), ...(WIN ? [path.join(userHome(), 'AppData', 'Roaming', 'npm')] : ['/usr/local/bin', '/opt/homebrew/bin'])]
+  const dirs = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), path.dirname(oldPlace()), ...versions.map((v) => path.join(nvm, v, 'bin')), ...['.npm-global/bin', '.volta/bin', '.local/share/pnpm', 'Library/pnpm'].map((d) => path.join(userHome(), d)), ...(WIN ? [path.join(userHome(), 'AppData', 'Roaming', 'npm')] : ['/usr/local/bin', '/opt/homebrew/bin']), ...ownDir()]
   return dirs.flatMap((d) => NAMES.map((n) => path.join(d, n))).find(usable) ?? null
 }
 /** npm 装的 dws 外面套着一层 node，只管把命令转给包里的原生程序。一直开着的监听直接开那个原生程序，每个省下一层外壳的内存。别的命令一下就完，不用绕。
@@ -106,26 +129,51 @@ export async function takeOut(pack: Buffer, file: string, log: Log): Promise<Buf
     log.say(`取出登录工具成功：从 ${from}里取出 ${file}，${got.body.length} 字节，${Date.now() - t0}ms`); return got.body
   } catch (e) { log.say(`取出登录工具失败：${from}，${Date.now() - t0}ms，${explain(e)}`); throw e }
 }
-/** 从国内镜像下载，核对校验值，放到默认位置。那里已经有东西就不动，免得盖掉别人的。 */
+/** 要下载的是什么，先给人看。这种电脑没有包就是空的。 */
+export type Offer = { version: string; mb: number; from: string; place: string }
+export function offer(options: Options): Offer | null { const p = packFor(); return p && { version: DWS_VERSION, mb: Math.round(p.size / 1e6), from: new URL(options.npmBase).host, place: ownPlace() } }
+/** 下载写死的那一版，核对写死的校验值，放进插件自己的文件夹。对不上就什么都不写。 */
 export async function installDws(options: Options, log: Log, stop: AbortSignal): Promise<string> {
-  const place = defaultPlace(), t0 = Date.now(); if (existsSync(place)) throw new Error(`${place} 已经有一份，但运行不了`)
-  const meta = JSON.parse((await get(`${options.npmBase.replace(/\/$/, '')}/dingtalk-workspace-cli-${process.platform}-${process.arch}/latest`, 15000, '查登录工具的版本', log, stop)).toString()) as { version?: string; dist?: { tarball?: string; integrity?: string } }
-  const { tarball = '', integrity = '' } = meta.dist ?? {}; if (!/^https:\/\//.test(tarball) && !tarball.startsWith(options.npmBase)) throw new Error('下载地址不对')
-  const pack = await get(tarball, 180000, '下载登录工具', log, stop), [algo, want] = [integrity.slice(0, integrity.indexOf('-')), integrity.slice(integrity.indexOf('-') + 1)]
-  if (algo !== 'sha512' || createHash(algo).update(pack).digest('base64') !== want) throw new Error('下载的登录工具校验不对，没有使用')
-  const bin = await takeOut(pack, NAMES[0]!, log)
+  const place = ownPlace(), t0 = Date.now(), want = packFor(); if (!want) throw new Error(`dws 没有出这种电脑能用的（${hostPack}）`)
+  const name = `dingtalk-workspace-cli-${hostPack}`, pack = await get(`${options.npmBase.replace(/\/$/, '')}/${name}/-/${name}-${DWS_VERSION}.tgz`, 180000, '下载登录工具', log, stop), sum = createHash('sha512').update(pack).digest('hex')
+  if (sum !== want.sha512.replaceAll(' ', '')) { log.say(`登录工具校验不对，没有写到电脑上：${name} ${DWS_VERSION}，来自 ${options.npmBase}，应该是 ${want.size} 字节、SHA-512 ${want.sha512}，下载到的是 ${pack.length} 字节、${sum}`); throw new Error('下载的 dws 校验不对，没有使用，也没有写到电脑上') }
+  log.say(`登录工具校验对了：${name} ${DWS_VERSION}，SHA-512 和插件里写的一样`); const bin = await takeOut(pack, NAMES[0]!, log)
   if (stop.aborted) throw new Error('取消了')
-  const tmp = `${place}.${process.pid}.tmp`; mkdirSync(path.dirname(place), { recursive: true })
+  const tmp = `${place}.${process.pid}.tmp`; mkdirSync(path.dirname(place), { recursive: true, mode: 0o700 })
   try { writeFileSync(tmp, bin, { mode: 0o755 }); renameSync(tmp, place) } catch (e) { rmSync(tmp, { force: true }); throw e }
   const args = ['version', '-f', 'json'], r = await runDws(place, args, 20000).done
-  if (r.code !== 0) { rmSync(place, { force: true }); log.say(`登录工具装好了但运行不了，已删掉：${how(place, args, r)}，它说：${reason(r)}`); throw new Error('登录工具运行不了') }
-  log.say(`登录工具装好了：${place}，版本 ${meta.version}，一共 ${Date.now() - t0}ms`); return place
+  if (r.code !== 0) { removeDws(place, log); log.say(`登录工具装好了但运行不了，已删掉：${how(place, args, r)}，它说：${reason(r)}`); throw new Error('登录工具运行不了') }
+  log.say(`登录工具装好了：${place}，版本 ${DWS_VERSION}，一共 ${Date.now() - t0}ms`); return place
 }
-/** bot 用钉钉要的技能。一个钉钉技能都没有时才装，免得盖掉别人改过的。装不成不影响登录。 */
-export async function installSkills(cli: string, log: Log): Promise<void> {
+/** dws 运行时放在自己旁边的文件。清单是它自己写的，里面两个附带文件的内容也和清单对得上才算；认不出来的都不动。 */
+function beside(dir: string, log: Log): string[] {
+  const list = path.join(dir, '.dws-runtime-manifest.json'); if (!existsSync(list)) return []
   try {
-    const have = [path.join(userHome(), '.agents', 'skills'), path.join(userHome(), '.claude', 'skills')].flatMap((d) => (existsSync(d) ? readdirSync(d) : [])).filter((n) => n.startsWith('dingtalk-')).length
-    if (have) { log.say(`钉钉技能本来就有（${have} 个），不再装`); return }
-    const args = ['skill', 'setup', '--yes'], r = await runDws(cli, args, 60000).done; log.say(`装钉钉技能${r.code === 0 ? '成功' : '失败'}：${how(cli, args, r)}${r.code === 0 ? '' : `，它说：${reason(r)}`}`)
-  } catch (e) { log.say(`装钉钉技能失败：${explain(e)}`) }
+    const x = JSON.parse(readFileSync(list, 'utf8')) as { owner?: string; manifest?: Record<string, unknown> }, m = x.manifest ?? {}; if (x.owner !== 'dws.runtimepayload') throw new Error('清单不是 dws 写的')
+    const mine = ['library', 'config'].flatMap((k) => { const n = String(m[k] ?? ''), f = path.join(dir, n); if (!n || path.basename(n) !== n || !existsSync(f)) return []; if (createHash('sha256').update(readFileSync(f)).digest('hex') === m[`${k}_sha256`]) return [f]; log.say(`${f} 和 dws 的清单对不上，不动它`); return [] })
+    return [...mine, path.join(dir, '.dws-runtime.lock'), list]
+  } catch (e) { log.say(`dws 旁边的文件认不出来，不动：${list}，${explain(e)}`); return [] }
+}
+/** 删掉一份 dws，连同它放在旁边的文件。Windows 上正在运行的删不掉。 */
+export function removeDws(place: string, log: Log): string {
+  const dir = path.dirname(place); let at = place
+  try {
+    const more = beside(dir, log); rmSync(place); for (at of more) rmSync(at, { force: true }); at = dir
+    if (place === ownPlace() && !readdirSync(dir).length) rmdirSync(dir); log.say(`删掉了 dws：${place}${more.length ? `，和它旁边的 ${more.map((f) => path.basename(f)).join('、')}` : ''}`); return ''
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? ''; log.say(`dws 没删掉：${at}，${explain(e)}`); return ['EBUSY', 'EPERM', 'ETXTBSY'].includes(code) ? `${at} 还在用或者没有权限（${code}），过几分钟再试` : `${at}（${code || (e as Error).message}）`
+  }
+}
+/** 官方默认位置上的那份，是不是旧版插件放的。旧版没有另外留记号，只在日志里写了放在哪、多大、什么时候：三样都对得上才算，对不上、日志已经清掉了的，都当不是。 */
+export function oldDws(logs: string, log: Log): string | null {
+  const place = oldPlace()
+  try {
+    if (!existsSync(place) || !existsSync(logs)) return null
+    const s = lstatSync(place); if (!s.isFile()) return null; let size = 0, hit: { size: number; at: number } | null = null
+    for (const f of readdirSync(logs).filter((x) => /^\d{4}-\d\d-\d\d\.log$/.test(x)).sort()) for (const l of readFileSync(path.join(logs, f), 'utf8').split('\n')) {
+      const out = l.match(/ 取出登录工具成功：.*，(\d+) 字节，\d+ms$/); if (out) size = Number(out[1])
+      if (l.includes(` 登录工具装好了：${place}，版本 `)) hit = { size, at: Date.parse(l.slice(0, 24)) }
+    }
+    const ours = !!hit && hit.size === s.size && Math.abs(s.mtimeMs - hit.at) < 60000; log.say(`${place} ${ours ? '是旧版插件放的：日志里写的位置、大小、时间都对得上' : `不当成旧版插件放的：${hit ? `日志里有，但${hit.size === s.size ? '时间' : '大小'}对不上` : '日志里没有放过它'}`}`); return ours ? place : null
+  } catch (e) { log.say(`看 ${place} 是不是旧版放的，没看成，当不是：${explain(e)}`); return null }
 }

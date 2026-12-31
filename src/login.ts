@@ -1,6 +1,6 @@
 // 钉钉登录：整台电脑共用，由 dws 保管，这里不碰登录文件。可以同时登录几家公司：扫码是再加一家，不退别家；退出只退指明的那一家。
 // 默认账号是没写明哪一家时 dws 用的。插件自己的每条命令都写明，不靠它；bot 直接用 dws 时靠它，所以登录完要把它换回原来的。
-import { findDws, how, installDws, installSkills, Offline, reason, runDws } from './dws'
+import { findDws, how, installDws, Offline, offer, reason, runDws } from './dws'
 import type { Options } from './fields'
 import { explain, span, type Log } from './log'
 import type { Done, Login, LoginStep } from './protocol'
@@ -63,7 +63,7 @@ export function readList(rows: Row[], was: Entry[], now = Date.now()): { all: En
   })
   return { all: all.map((x) => (all.some((y) => y !== x && y.label === x.label) ? { ...x, label: `${x.label}（${x.name}）` } : x)), odd }
 }
-export function createLogin(o: { options: () => Options; log: Log; changed: (l: Login) => void; /** 每次查清楚登录着哪几家，都说一声。 */ who: (all: Entry[]) => void; /** 要退出这一家之前：先停下在用它的，返回的函数在退完以后叫。 */ before: (key: string) => Promise<() => void>; /** 用平时的浏览器打开，打不开返回 false。 */ browse: (url: string) => Promise<boolean> }) {
+export function createLogin(o: { options: () => Options; log: Log; changed: (l: Login) => void; /** 每次查清楚登录着哪几家，都说一声。 */ who: (all: Entry[]) => void; /** 要退出这一家之前：先停下在用它的，返回的函数在退完以后叫。 */ before: (key: string) => Promise<() => void>; /** 用平时的浏览器打开，打不开返回 false。 */ browse: (url: string) => Promise<boolean>; /** 刚下载好 dws。 */ tool: () => void }) {
   const { log } = o; let now: Login = { checked: false, who: null, all: [], step: null }, list: Entry[] = [], /** 最近一次查，没有一家读不出来的。 */ clear = true, count = 0, going: { n: number; stop: AbortController; at: number } | null = null, lookedAt = 0, looking: Promise<boolean> | null = null, dead = false, said = '', /** 默认账号没换成，本来该是哪家。 */ stray: { key: string; label: string } | null = null
   const show = (p: Partial<Login>): void => { now = { ...now, ...p }; if (!dead) o.changed(now) }
   const step = (n: number, p: Partial<LoginStep>): void => { if (now.step?.n === n) show({ step: { ...now.step, ...p } }) }
@@ -102,12 +102,13 @@ export function createLogin(o: { options: () => Options; log: Log; changed: (l: 
     if (!w.current || list.some((x) => x.key === w.key)) return; const next = list.find((x) => x.current), first = [...good()].sort((a, b) => a.since - b.since)[0] // 剩下的里面最早登录的
     if (next) log.say(`退出的「${w.label}」是默认账号，dws 已经把默认换成「${next.label}」`); else if (first) await turnTo(cli, first, `退出的「${w.label}」是默认账号，dws 没有选新的，选剩下的里面最早登录的`)
   }
-  async function scan(n: number, stop: AbortSignal, web: boolean): Promise<void> {
+  async function scan(n: number, stop: AbortSignal, web: boolean, agreed: boolean): Promise<void> {
     await fresh(); const had = good().length, old = list.find((x) => x.current); if (stop.aborted) return
     let cli = findDws(o.options().dwsCli)
     if (!cli) {
       if (o.options().dwsCli) throw new Error(`设置里写的登录工具用不了：${o.options().dwsCli}`)
-      step(n, { status: 'TOOL' }); cli = await installDws(o.options(), log, stop); await fresh() // 文件可能是别人留下的：装好以后再看一眼是不是本来就登录着
+      const tool = offer(o.options()); if (tool && !agreed) { log.say(`这台电脑上没有 dws，先问要不要下载：版本 ${tool.version}，约 ${tool.mb} MB，从 ${tool.from}，放到 ${tool.place}`); step(n, { status: 'ASK', tool }); return }
+      step(n, { status: 'TOOL' }); cli = await installDws(o.options(), log, stop); o.tool(); await fresh() // 文件可能是别人留下的：装好以后再看一眼是不是本来就登录着
       if (stop.aborted) return; if (main() && !had) { step(n, { status: 'SUCCESS' }); return }
     }
     step(n, { status: 'CODE' }); let got = false, bad = false
@@ -128,7 +129,7 @@ export function createLogin(o: { options: () => Options; log: Log; changed: (l: 
     log.say(`登录成功：${how(cli, args, r)}，授权到的公司：${added.org || 'dws 没说是哪家'}，现在一共登录着 ${good().length} 家`)
     const before = old && old.key !== added.key ? list.find((x) => x.key === old.key) : undefined // 默认账号不能因为多登录一家就悄悄变了
     if (before?.state === 'ok') await turnTo(cli, before, `刚登录了「${added.label}」，dws 把默认换成了它，换回原来的`); else if (before) log.say(`默认账号从「${before.label}」变成「${added.label}」：原来那一家的登录过期了，不换回去`)
-    await installSkills(cli, log); step(n, { status: 'SUCCESS', qr: null, link: '', who: { name: added.name, org: added.org } })
+    step(n, { status: 'SUCCESS', qr: null, link: '', who: { name: added.name, org: added.org } })
   }
   /** 浏览器登录：拿到网址就打开，以后跟着 dws 说的换屏。屏幕上写的 600 秒不能信，它一共只等 6 分钟。 */
   function page(n: number, all: string): void {
@@ -145,10 +146,11 @@ export function createLogin(o: { options: () => Options; log: Log; changed: (l: 
     /** 界面开着时隔一会儿看一次：可能有人在别处登录或退出了。 */
     here(): void { if (!going && Date.now() - lookedAt > 20000) void look() },
     link: (): string => (now.step && links.get(now.step.n)) ?? '',
-    start(web = false): void {
+    /** agreed：人看过要下载什么，点了「下载」。 */
+    start(web = false, agreed = false): void {
       if (going && now.step?.web === web && ['ENV', 'TOOL', 'CODE'].includes(now.step.status)) return // 正在准备，不用从头来
-      cancel(now.step?.web === web ? web ? '重新登录' : '换一个码' : web ? '改用浏览器' : '改用二维码'); const n = ++count, mine = going = { n, stop: new AbortController(), at: Date.now() }; show({ step: { n, web, link: '', status: 'ENV', qr: null, expiresAt: 0, admin: '', message: '' } })
-      scan(n, mine.stop.signal, web).catch((e: unknown) => { if (mine.stop.signal.aborted) { log.say(`登录取消以后停下来了：${explain(e)}`); return } log.say(`登录没成：${explain(e)}`); step(n, { status: e instanceof Offline ? 'OFFLINE' : 'ERROR', qr: null, message: log.mask((e as Error).message) }) }).finally(() => { if (going === mine) going = null })
+      cancel(now.step?.web === web ? web ? '重新登录' : '换一个码' : web ? '改用浏览器' : '改用二维码'); const n = ++count, mine = going = { n, stop: new AbortController(), at: Date.now() }; show({ step: { n, web, link: '', tool: null, status: 'ENV', qr: null, expiresAt: 0, admin: '', message: '' } })
+      scan(n, mine.stop.signal, web, agreed).catch((e: unknown) => { if (mine.stop.signal.aborted) { log.say(`登录取消以后停下来了：${explain(e)}`); return } log.say(`登录没成：${explain(e)}`); step(n, { status: e instanceof Offline ? 'OFFLINE' : 'ERROR', qr: null, message: log.mask((e as Error).message) }) }).finally(() => { if (going === mine) going = null })
     },
     close(): void { cancel('点了返回'); show({ step: null }) },
     /** 退出一家。没说是哪家，就是面板上显示的那一家。 */

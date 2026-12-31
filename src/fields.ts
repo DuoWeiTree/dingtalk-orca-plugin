@@ -37,7 +37,7 @@ export const FIELDS: { [K in keyof Options]: Field<Options[K]> } = {
   apiBase: { label: '钉钉接口地址', note: '一般不用改。', def: 'https://api.dingtalk.com', maxLength: 200, check: apiBaseProblem, inPanel: false },
   scanBase: { label: '钉钉扫码和传文件的接口地址', note: '一般不用改。', def: 'https://oapi.dingtalk.com', maxLength: 200, check: apiBaseProblem, inPanel: false },
   orcaCli: { label: 'Orca 命令的位置', note: '留空就自动找。', def: '', maxLength: 1000, allowEmpty: true, inPanel: false },
-  dwsCli: { label: '登录工具 dws 的位置', note: '留空就自动找，找不到就下载一份。', def: '', maxLength: 1000, allowEmpty: true, inPanel: false },
+  dwsCli: { label: '登录工具 dws 的位置', note: '留空就自动找，找不到时先问你，点了才下载。', def: '', maxLength: 1000, allowEmpty: true, inPanel: false },
   npmBase: { label: '下载登录工具的地址', note: '一般不用改。', def: 'https://registry.npmmirror.com', maxLength: 200, check: apiBaseProblem, inPanel: false }
 }
 export const DEFAULTS = Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f.def])) as Options

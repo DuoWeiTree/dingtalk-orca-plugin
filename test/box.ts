@@ -10,10 +10,10 @@ const open = new Set<() => Promise<void>>()
 export const test = (name: string, fn: () => Promise<void>) => base(name, async () => { try { await fn() } finally { for (const f of open) await f() } })
 export const OWNER = 'staff-000111', until = async <T>(what: string, get: () => T | Promise<T>, ms = 9000): Promise<Exclude<T, false | 0 | '' | null | undefined>> => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { const v = await get(); if (v) return v as Exclude<T, false | 0 | '' | null | undefined>; await new Promise((r) => setTimeout(r, 20)) } throw new Error(`没等到：${what}`) }
 export const B = (id: string, clientId: string, botId: string, o = {}) => ({ id, robot: { clientId, name: '小甲助手' }, bot: { id: botId, name: botId === 'b1' ? '小甲' : '小乙' }, owner: { staffId: OWNER, name: '甲', boundAt: 'x' }, access: { files: 'list' }, ...o })
-type Opt = { bindings?: object[]; options?: object }
+type Opt = { bindings?: object[]; options?: object; /** 启动以前，往设置文件夹里先放点东西。 */ before?: ((root: string) => void) | undefined }
 export async function box(o: Opt = {}) {
   const dir = tmp(), root = path.join(dir, 'home'), cfg = path.join(root, 'config.json'), d = await fakeDing(), bindings = o.bindings ?? [B('x1', CLIENT, 'b1')]; mkdirSync(root); process.env.DINGTALK_ORCA_HOME = root
-  writeFileSync(cfg, JSON.stringify({ version: 1, bindings, options: { apiBase: d.base, scanBase: d.base, quietSeconds: 1, orcaCli: fakeOrca(dir, BOTS), ...o.options } }))
+  writeFileSync(cfg, JSON.stringify({ version: 1, bindings, options: { apiBase: d.base, scanBase: d.base, quietSeconds: 1, orcaCli: fakeOrca(dir, BOTS), ...o.options } })); o.before?.(root)
   let secrets: Record<string, string> = Object.fromEntries((bindings as { id: string }[]).map((b) => [`robot.clientSecret.${b.id}`, SECRET]))
   const start = () => { const host = mockHost({ results: { 'secrets.protection': { status: 'os-keyring' } }, secrets }); return mountWorker(worker, { host }).then((w) => ({ host, w })) }
   let on = await start()

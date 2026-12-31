@@ -78,7 +78,7 @@ export function createCompanies(o: Omit<Pass, 'usable' | 'shut' | 'gone' | 'org'
     await Promise.all([...live.values()].map((x) => {
       const { e, ev } = x, w = { corpId: e.corpId, userId: e.userId, name: e.name, org: e.org }, c = cfg()
       if (!x.here) return ev.account(null, null, leaving.get(e.key) ?? '它不在登录名单里了，是在别处退出的'); leaving.delete(e.key)
-      if (e.state !== 'ok') return ev.account(w, null, '这一家的登录过期了，要重新扫码'); if (c.mode === 'off' || !c.bot) return ev.account(w, null, '现在是默认模式'); if (c.off.includes(e.key)) return ev.account(w, null, '这一家的开关关着')
+      if (e.state !== 'ok') return ev.account(w, null, '这一家的登录过期了，要重新扫码'); if (c.mode === 'off' || !c.bot) return ev.account(w, null, '现在是静默模式'); if (c.off.includes(e.key)) return ev.account(w, null, '这一家的开关关着')
       const mode = c.mode === 'auto' && !c.auto.includes(e.key) ? 'copilot' as const : c.mode; if (c.mode !== mode && ev.mode() === 'off') log.say(`${label(x)}先只提醒，不替主人发话：确认全自动的时候还没有这一家`)
       return ev.account(w, { mode, bot: c.bot }, started.has(e.key) || why !== '插件刚启动' ? why : '登录名单有变化')
     })); o.changed()

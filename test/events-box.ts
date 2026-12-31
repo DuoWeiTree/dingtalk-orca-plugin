@@ -17,9 +17,9 @@ export const rival = (cmd = `dws event consume ${IM}group_all --flatten`): void 
 const quietLog = { say: () => {}, hideId: () => {}, hideSecret: () => {} } as never
 const ONE: Record<Exclude<Kind, 'mail'>, string> = { dm: 'receive_o2o', group: 'receive_group', at: 'receive_at', calendar: 'user_calendar', stamp: 'user_oa', todo: 'user_todo', video: 'user_meeting' }
 /** 一台已经在副驾驶、交给小甲、但一种都没开的电脑；new：刚装好，还没选过。 */
-export async function pc(plan: Plan = {}, options = {}, how: 'pilot' | 'auto' | 'new' = 'pilot') {
+export async function pc(plan: Plan = {}, options = {}, how: 'pilot' | 'auto' | 'new' = 'pilot', before?: (root: string) => void) {
   if (how !== 'new') for (const w of [ME, OTHER]) { const x = await openInbox(dirOf(w), { name: w.user_name, org: w.corp_name }, quietLog); x.set('mode', how === 'auto' ? 'auto' : 'copilot'); x.set('bot', JSON.stringify({ id: 'b1', name: '小甲' })); x.set('kinds', '-'); x.close() }
-  const d = fakeDws({ in: [ME], ...plan }), b = await box({ options: { dwsCli: d.cli, ...options } }), row = async (k: Kind) => (await b.state()).events.find((e) => e.id === k)!, is = (k: Kind, status: string) => until(`${k} 变成 ${status}`, async () => { const r = await row(k); return r.status === status && r })
+  const d = fakeDws({ in: [ME], ...plan }), b = await box({ options: { dwsCli: d.cli, ...options }, before }), row = async (k: Kind) => (await b.state()).events.find((e) => e.id === k)!, is = (k: Kind, status: string) => until(`${k} 变成 ${status}`, async () => { const r = await row(k); return r.status === status && r })
   const sql = (q: string, w = ME): Record<string, unknown>[] => { const db = new DatabaseSync(path.join(dirOf(w), 'inbox.db'), { readOnly: true }); try { return db.prepare(q).all().map((x) => ({ ...x })) } finally { db.close() } }
   const set = (k: Kind, on: boolean) => b.ask('event.set', { id: k, on }), rows = (t: string, n: number) => until(`${t} 有 ${n} 行`, () => { const r = sql(`SELECT * FROM ${t}`); return r.length === n && r })
   await until('认出是谁', async () => (await b.state()).login.who); const mode = (m: string, botId = 'b1', agreed = true) => b.ask('event.mode', { mode: m, botId, agreed }), news = () => b.sent().filter((x) => x.body.includes('【主人在钉钉里收到的】'))

@@ -1,6 +1,7 @@
 // 面板和本机网页画出来的样子：每种情况都有话说，别人起的名字进不了网页代码，还没做的功能如实写「还没有」。
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
+import { NO_AI } from '../src/ai'
 import { overall, type Health, type Personal } from '../src/checks'
 import { NOTHING, type Halt } from '../src/events'
 import { DEFAULTS, FIELDS } from '../src/fields'
@@ -14,12 +15,12 @@ const NOW = Date.now(), H = (o: Partial<Health> = {}): Health => ({ tone: 'succe
 const T = (o: Partial<Traffic> = {}): Traffic => ({ since: NOW - 3600000, lastAt: 0, downSince: 0, downTimes: 0, downSeconds: 0, waiting: 0, waitingSince: 0, trouble: null, code: null, strangers: [], ...o })
 const C = (o: Partial<Connection> = {}): Connection => ({ id: 'x1', robotName: '小甲助手', named: true, robotId: 'robot-id-full', health: H(), ownerName: '甲', files: 'list', list: [], live: T(), reach: null, ...o })
 const R = (o: Partial<BotRow> = {}): BotRow => ({ botId: 'b1', botName: '小甲', paused: false, gone: false, foundAt: 0, connection: null, ...o }), LINKED = R({ connection: C() }), TWO = [LINKED, R({ botId: 'b2', botName: '小乙' })]
-const S = (o: Partial<State> = {}): State => ({ checking: false, checkedAt: 1, overall: { text: '', tone: 'warning', tip: '' }, problems: [], canKeep: true, rows: TWO, scan: null, view: { at: 'list' }, login: { checked: true, who: null, all: [], step: null }, issues: [], companies: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], options: { ...DEFAULTS }, root: '/r', version: '9.8.7', ...o })
+const S = (o: Partial<State> = {}): State => ({ checking: false, checkedAt: 1, overall: { text: '', tone: 'warning', tip: '' }, problems: [], canKeep: true, rows: TWO, scan: null, view: { at: 'list' }, login: { checked: true, who: null, all: [], step: null }, issues: [], companies: [], events: NOTHING, mode: 'off', modeBot: null, modeLast: '', halt: null, personal: '', spare: [], ai: NO_AI, tool: { mine: null, old: null, ask: false }, options: { ...DEFAULTS }, root: '/r', version: '9.8.7', ...o })
 const SCAN = (o: Partial<Scan> = {}): Scan => ({ n: 1, botId: 'b2', botName: '小乙', status: 'WAITING', qr: qrPath(SCAN_URL), expiresAt: NOW + 600000, message: '', note: '', ...o })
 const I = (o: Partial<Issue> = {}): Issue => ({ key: 'k', source: '小甲', level: 'danger', badge: '需重连', msg: '钉钉里的机器人已被删除', act: 'reconnect', botId: 'b1', id: 'x1', at: NOW, endAt: 0, ...o })
 const P = (s: Partial<State> = {}, ui = {}) => String(panel(S(s), { drawer: false, open: '', asking: '', busy: '', menu: '', modes: false, sure: false, ack: false, pick: '', of: '', redo: '', ...ui }, NOW))
 const FIELD = [{ key: 'holdSeconds', label: '话没说完时，最多等多久', note: '说明', unit: '秒', def: 60, min: 10, max: 600 }]
-const W = (s: Partial<State> = {}, ui = {}) => String(page(S(s), FIELD, { tab: 'connections', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '', ...ui }, NOW))
+const W = (s: Partial<State> = {}, ui = {}) => String(page(S(s), FIELD, { tab: 'connections', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '', cutting: '', ...ui }, NOW))
 const has = (t: string, ...w: string[]) => { for (const x of w) assert.ok(t.includes(x), `少了：${x}`) }, not = (t: string, ...w: string[]) => { for (const x of w) assert.ok(!t.includes(x), `多了：${x}`) }
 const JARGON = /Client ID|Client Secret|AppKey|AppSecret|Stream|MCP|mcp|工具/
 /** 这个按钮能不能点。 */
@@ -27,7 +28,7 @@ const off = (t: string, act: string) => new RegExp(`<button[^>]*data-act="${act}
 
 test('二维码：四周留白，画的点都在里面', () => { const q = qrPath(SCAN_URL + 'x'.repeat(200)), at = [...q.path.matchAll(/M(\d+)[ ,](\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]); assert.ok(at.length > 100); assert.ok(at.flat().every((n) => n >= 2 && n < q.size - 2)) })
 test('面板列表：连着的能复制、能设置、能断开；没连的一个「连接」；没有专业词，不提工具；个人事件写开着几个', () => {
-  const t = P(); has(t, '小甲助手', '复制给同事', 'data-text="robot-id-full"', '设置', '断开', '小乙', '>连接</button>', '这里只显示这台电脑上的 bot', '还没有登录', '个人事件 · 默认', 'aria-expanded="false"', '更多设置'); assert.ok(!JARGON.test(t)); assert.ok(!off(t, 'connect')); not(t, '确认断开', '刚发现')
+  const t = P(); has(t, '小甲助手', '复制给同事', 'data-text="robot-id-full"', '设置', '断开', '小乙', '>连接</button>', '这里只显示这台电脑上的 bot', '还没有登录', '个人事件 · 静默', 'aria-expanded="false"', '更多设置'); assert.ok(!JARGON.test(t)); assert.ok(!off(t, 'connect')); not(t, '确认断开', '刚发现')
   has(P({}, { asking: 'x1' }), '确认断开', '取消', 'data-tip="不会删钉钉里的机器人"'); not(t, '不会删'); const note = '换了机器人，名单已清空', done = SCAN({ botId: 'b1', status: 'SUCCESS', qr: null, note }); has(P({ scan: done }), note, '知道了'); not(P({ scan: { ...done, note: '' } }), '知道了'); has(P({ scan: done, view: { at: 'connect', botId: 'b1' } }), note, '已连上钉钉'); has(P({ rows: [R({ foundAt: NOW - 5000 })] }), '刚发现'); not(P({ rows: [R({ foundAt: NOW - 61000 })] }), '刚发现'); not(P({ rows: [R({ connection: C({ named: false }) })] }), '复制给同事')
   has(P({ rows: [] }), '还没有 bot'); has(P({ rows: [], checkedAt: 0 }), 'spinner'); assert.ok(off(P({ canKeep: false }), 'connect')); assert.ok(off(P({ checkedAt: 0 }), 'connect'))
 })
@@ -48,7 +49,7 @@ test('面板：登录的每一步都有话说，都回得去；没开通时有�
   for (const x of ['ENV', 'TOOL', 'CODE', 'WAITING', 'EXPIRED', 'OFFLINE', 'ERROR', 'DENIED', 'LIMITED', 'BROWSER', 'UNOPENED', 'APPLY', 'APPROVING', 'UNAPPROVED']) { const t = G(x); has(t, 'login-close', '返回'); not(t, 'undefined', 'null', 'NaN'); assert.ok(!/dws|CLI| style=/.test(t.replace('『CLI 数据访问权限』', '')), x) }
   has(G('WAITING'), '扫码登录钉钉', '有效期 10:00', '换一个码', 'login-open'); has(G('WAITING', { message: '现在问不到结果' }), '现在问不到结果'); has(G('EXPIRED'), '二维码已失效', '换一个新的码'); has(G('ERROR', { message: '某个原因' }), '某个原因'); has(G('DENIED', { message: '您暂无权限' }), '钉钉说', '您暂无权限', '可能选错了公司，或这家还没开通。', 'data-act="login-web"', '重新扫码', '复制给管理员的话', 'data-text="请帮我在钉钉管理后台开通『CLI 数据访问权限』，谢谢！"'); has(G('LIMITED', { admin: '张三、李四' }), '（管理员：<strong class="strong">张三、李四</strong>）。', '或这家没有给你开通')
   has(G('BROWSER'), '登录时可以选公司', '等待浏览器完成确认…', 'login-open', '改用二维码'); has(G('UNOPENED', { link: 'https://x/?a=1&b="<' }), '浏览器没打开', 'data-text="https://x/?a=1&amp;b=&quot;&lt;"', '复制网址'); has(G('APPLY'), '这家公司还没开通', '回到浏览器'); has(G('APPROVING'), '批了再来登录也行', '先取消'); has(G('UNAPPROVED'), '管理员还没批', '重新登录', 'login-web'); has(G('ERROR', { web: true }), 'login-web'); not(G('ERROR'), 'login-web')
-  has(P({ view: { at: 'login' }, login: { checked: true, who: WHO, all: [], step: { n: 1, web: false, link: '', status: 'SUCCESS', qr: null, expiresAt: 0, admin: '', message: '' } } }), '小测', '假公司', '进入面板')
+  has(P({ view: { at: 'login' }, login: { checked: true, who: WHO, all: [], step: { n: 1, web: false, link: '', tool: null, status: 'SUCCESS', qr: null, expiresAt: 0, admin: '', message: '' } } }), '小测', '假公司', '进入面板')
 })
 test('登录着的是谁：面板和网页都写；菜单里能换账号、能退出，退出要再点一次；没登录写还没有', () => {
   const l = { checked: true, who: WHO, all: [], step: null }, t = P({ login: l }); has(t, '小测', '假公司'); not(t, 'login-out', '本机共用'); has(P({ login: l }, { menu: 'open' }), '登录另一家公司', '退出登录'); not(P({ login: l }, { menu: 'open' }), 'login-out'); has(P({ login: l }, { menu: 'ask' }), '退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。', 'login-out'); has(P(), '还没有登录', '扫码登录钉钉'); not(P({ login: { checked: false, who: null, all: [], step: null } }), '扫码登录钉钉')
@@ -95,7 +96,7 @@ test('个人事件：四种样子各写各的，开关、标题上的数、侧�
   has(P({ events, ...ON }), '副驾驶 · 1 没开成', '副驾驶(1)', 'dot-danger'); has(P({ events, ...ON }, { menu: 'open' }), '本机共用 · 副驾驶'); has(P({ issues: [I({ act: 'events' })] }, { drawer: true }), 'data-tab="events">设置'); has(P({ issues: [I({ act: 'login' })] }, { drawer: true }), 'data-act="login">扫码登录钉钉'); has(W({ issues: [I({ act: 'events' })] }, { tab: 'issues' }), '去个人事件重试')
 })
 test('网页的其他几页：个人事件八行都关着；设置、问题、删除全部', () => {
-  const none = W(IN, { tab: 'events' }); not(none, 'role="switch"', '<select'); has(none, '默认', '副驾驶', '全自动', '不监听任何事件'); const e = W(ON, { tab: 'events' }); assert.equal(e.split('role="switch"').length, 9); assert.equal(e.split('已关闭').length, 9); has(e, '正常 0 / 8'); not(e, 'disabled', '没开成')
+  const none = W(IN, { tab: 'events' }); not(none, 'role="switch"', '<select'); has(none, '静默', '副驾驶', '全自动', '不监听任何事件'); const e = W(ON, { tab: 'events' }); assert.equal(e.split('role="switch"').length, 9); assert.equal(e.split('已关闭').length, 9); has(e, '正常 0 / 8'); not(e, 'disabled', '没开成')
   const p = W({}, { tab: 'preferences' }); has(p, 'value="60"', '默认 60', '恢复默认'); assert.ok(off(p, 'prefs')); assert.ok(!off(W({}, { tab: 'preferences', dirty: true }), 'prefs'))
   const issues = [I(), I({ key: 'b', source: '小乙', endAt: NOW, msg: '断过' }), I({ key: 'c', act: 'retry' }), I({ key: 'd', act: 'settings' })], q = (filter: string) => W({ issues }, { tab: 'issues', filter }); has(q('all'), '去侧边栏重连', '立即重试', '>设置</button>', '断过', '已恢复'); not(q('open'), '断过'); not(q('done'), '去侧边栏重连'); has(W({}, { tab: 'issues' }), '暂无相关记录')
   has(W({}, { tab: 'account' }), '删除全部设置和记录', '不会删除钉钉里的机器人', '/r'); const d = String(wipeAsk(S(), false)); has(d, '全部 1 个机器人连接', '无法恢复', '清空个人事件订阅与消息限制设置'); not(d, '同时删除已保存的个人事件'); has(String(wipeAsk(S({ personal: '/p' }), false)), '同时删除已保存的个人事件'); has(W({ personal: '/p' }, { tab: 'account' }), '个人事件存在 /p'); assert.ok(off(d, 'wipe-yes')); assert.ok(!off(String(wipeAsk(S(), true)), 'wipe-yes'))
@@ -114,15 +115,15 @@ test('三种模式：没登录、没有 bot 时后两种点不了，也说了为
   const pop = P(ON, { modes: true }); has(pop, 'role="dialog"', 'aria-controls="mode-pop"', 'aria-expanded="true"', '交给 bot', 'data-tip="关闭"', '<option value="b1" selected>'); assert.equal(pop.split('aria-checked="true"').length, 2)
 })
 test('三种模式：全自动开着一直有一条，能一下切回；停了就说停了，不说运行中；升级来的说清楚停了几项', () => {
-  const run = P({ ...AUTO, events: Z }), web = W({ ...AUTO, events: Z }, { tab: 'events' }); has(run, '全自动运行中', 'role="status"', '>切回</button>', '全自动 · 小甲', '由「小甲」代你处理'); has(web, '全自动运行中', '切回副驾驶', '回到默认', '正常 8 / 8'); for (const t of [P({ ...ON, events: Z }), P(IN), W({ ...ON, events: Z }, { tab: 'events' })]) not(t, '全自动运行中', '切回')
-  for (const why of ['paused', 'gone'] as const) { const s = HALT(why, 'auto'), p = P(s, { modes: true }), w = W(s, { tab: 'events' }), said = why === 'gone' ? '「小甲」已被删除，全自动已暂停' : '「小甲」已暂停，全自动已暂停'; for (const t of [p, w]) { has(t, said, '回到默认', '<option value="b2" selected>'); not(t, '全自动运行中', '<option value="b1"') } has(p, '全自动已暂停 · 换 bot', '>处理</button>', 'data-v="auto" data-bot="b2">恢复'); has(w, '换它继续', '已暂停') }
+  const run = P({ ...AUTO, events: Z }), web = W({ ...AUTO, events: Z }, { tab: 'events' }); has(run, '全自动运行中', 'role="status"', '>切回</button>', '全自动 · 小甲', '由「小甲」代你处理'); has(web, '全自动运行中', '切回副驾驶', '回到静默', '正常 8 / 8'); for (const t of [P({ ...ON, events: Z }), P(IN), W({ ...ON, events: Z }, { tab: 'events' })]) not(t, '全自动运行中', '切回')
+  for (const why of ['paused', 'gone'] as const) { const s = HALT(why, 'auto'), p = P(s, { modes: true }), w = W(s, { tab: 'events' }), said = why === 'gone' ? '「小甲」已被删除，全自动已暂停' : '「小甲」已暂停，全自动已暂停'; for (const t of [p, w]) { has(t, said, '回到静默', '<option value="b2" selected>'); not(t, '全自动运行中', '<option value="b1"') } has(p, '全自动已暂停 · 换 bot', '>处理</button>', 'data-v="auto" data-bot="b2">恢复'); has(w, '换它继续', '已暂停') }
   has(P(HALT('gone', 'copilot'), { modes: true }), '事件已暂停 · 换 bot', '监听已暂停'); has(P(HALT('paused', 'copilot'), { modes: true }), '提醒已暂停'); not(P(HALT('gone', 'copilot')), 'auto-strip'); const alone = { ...HALT('paused', 'auto'), rows: [R({ paused: true })] }; not(P(alone, { modes: true }), '恢复</button>'); not(W(alone, { tab: 'events' }), '换它继续')
-  const old = HALT('choose', 'copilot'); has(P(old, { modes: true }), '个人事件 · 待选 bot', '之前开着的 4 项已先暂停', 'data-v="copilot" data-bot="b1">继续'); has(W(old, { tab: 'events' }), '按副驾驶继续', '先用默认', '待选 bot')
-  for (const why of ['auth', 'denied'] as const) { const st = { ...AUTO, events: Z, halt: { why, mode: 'auto' as const, name: '小甲', n: 0 } }, said = `${why === 'auth' ? '钉钉要你先授权' : '公司的钉钉不让这样做'}，全自动已暂停`; for (const t of [P(st, { modes: true }), W(st, { tab: 'events' })]) { has(t, said, '>重试</button>', '回到默认', 'data-v="auto" data-bot="b1"'); not(t, '全自动运行中', '换一个 bot') } has(W(st, { tab: 'events' }), '正常 8 / 8') }
+  const old = HALT('choose', 'copilot'); has(P(old, { modes: true }), '个人事件 · 待选 bot', '之前开着的 4 项已先暂停', 'data-v="copilot" data-bot="b1">继续'); has(W(old, { tab: 'events' }), '按副驾驶继续', '先用静默', '待选 bot')
+  for (const why of ['auth', 'denied'] as const) { const st = { ...AUTO, events: Z, halt: { why, mode: 'auto' as const, name: '小甲', n: 0 } }, said = `${why === 'auth' ? '钉钉要你先授权' : '公司的钉钉不让这样做'}，全自动已暂停`; for (const t of [P(st, { modes: true }), W(st, { tab: 'events' })]) { has(t, said, '>重试</button>', '回到静默', 'data-v="auto" data-bot="b1"'); not(t, '全自动运行中', '换一个 bot') } has(W(st, { tab: 'events' }), '正常 8 / 8') }
   const dead = { ...AUTO, events: E({ dm: { status: 'failed', on: true, why: '连不上钉钉，会自动再试' } }) }; for (const t of [P(dead, { modes: true }), W(dead, { tab: 'events' })]) { has(t, '全自动已暂停', '1 项'); not(t, '全自动运行中') }
 })
 test('设置网页：快的一档写清是私聊、@我的、审批、会议，默认 15 秒；慢的一档写清是日历、待办、邮件、没 @ 的群消息，默认 5 分钟', () => {
-  const fields = (['urgentSeconds', 'slowMinutes'] as const).map((key) => { const { label, note, unit, def } = FIELDS[key]; return { key, label, note, unit: unit!, def, min: 1, max: 600 } }), p = String(page(S({}), fields, { tab: 'preferences', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '' }, NOW)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+  const fields = (['urgentSeconds', 'slowMinutes'] as const).map((key) => { const { label, note, unit, def } = FIELDS[key]; return { key, label, note, unit: unit!, def, min: 1, max: 600 } }), p = String(page(S({}), fields, { tab: 'preferences', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, sure: false, ack: false, pick: '', of: '', cutting: '' }, NOW)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
   assert.match(p, /私聊、@我的、审批、会议，停几秒交给 bot 默认 15 秒/); assert.match(p, /日历、待办、邮件、没 @ 的群消息，攒几分钟一起交 默认 5 分钟/)
 })
 test('状态栏：只报最要紧的一种，都在 16 个字以内；颜色的意思提示里也说到', () => {
@@ -149,4 +150,21 @@ test('钉钉里谁能搜到它：放在最前面，下面一句和一行小字�
   const w = at({ value: '只有你', note: '请公司管理员在钉钉里放开' }); has(w, '<div class="reach-note">请公司管理员在钉钉里放开</div>', SMALL); assert.ok(!/reach-[a-z]+ warn/.test(w)); has(at({ value: '读不到', note: '钉钉没让看（40000）' }), '读不到', '钉钉没让看（40000）', SMALL)
   const b = at({ busy: true }); assert.ok(off(b, 'reach')); has(b, 'aria-busy="true"', 'spinner'); not(at(null), '钉钉里谁能搜到它'); has(at({ note: '「<img>」钉钉没让看' }), '「&lt;img&gt;」钉钉没让看'); not(P({ rows: [R({ connection: C({ reach: { busy: false, value: '只有你', note: 'x' } }) })] }), '钉钉里谁能搜到它')
   has(String(gone('9.8.7')), '请从 Orca 的钉钉面板重新打开', VERSION('9.8.7')); has(String(gone('')), VERSION('?'))
+})
+test('没有 dws：写清要下载什么、哪一版、多大、放哪，点了才下', () => {
+  const t = G('ASK', { qr: null, tool: { version: '1.0.74', mb: 22, from: 'registry.npmmirror.com', place: '/h/bin/dws' } }); has(t, '要下载 dws 吗？', '1.0.74', '约 22 MB', 'registry.npmmirror.com', '/h/bin/dws', 'data-act="get"', '先不下载', 'login-close')
+})
+test('AI 技能：没选过时面板有一行提示，关得掉；网页上写全路径，能装能移除，没成的写原因', () => {
+  const ai = (o = {}) => ({ ...NO_AI, where: [{ dir: '/h/.agents/skills', names: ['orca-dingtalk', 'dingtalk-chat'] }], ...o }), pref = (o = {}) => W({ ai: ai(o) }, { tab: 'preferences' })
+  has(P({ ai: ai({ asked: false }) }), 'AI 技能还没安装', '去安装', 'data-act="ai-no"'); not(P({ ai: ai() }), 'hint-strip'); not(P({ ai: ai({ asked: false }), checkedAt: 0 }), 'hint-strip')
+  const off = pref(); has(off, 'AI 技能', '安装', '/h/.agents/skills/<wbr>orca-dingtalk', '/h/.agents/skills/<wbr>dingtalk-chat'); not(off, '已安装', '移除'); const on = pref({ on: true, noDws: true, kept: ['/h/x'] }); has(on, '已安装', '移除', '等有了 dws 再装', '已有同名的，没有动：/h/x'); has(pref({ on: true, bad: [{ path: '/h/y', why: 'EACCES' }] }), '没装全', '/h/y：EACCES', '重试'); has(W({ ai: ai({ asked: false }) }, { tab: 'preferences' }), '安装')
+})
+test('插件放的 dws：没放过就没有这一块；删之前再问一次；旧版的那份面板上提一句', () => {
+  const d = { place: '/h/bin/dws', used: true }, tool = { mine: d, old: { place: '/h/old/dws', used: false }, ask: true }, t = W({ tool }, { tab: 'preferences' }); not(W({}, { tab: 'preferences' }), 'data-act="tool"'); has(t, '/h/bin/dws', '移除', '旧版下载的 dws', '/h/old/dws', '删除'); not(t, 'tool-cut'); has(W({ tool }, { tab: 'preferences', cutting: 'mine' }), 'tool-cut', '正在用的就是它'); has(W({ tool }, { tab: 'preferences', cutting: 'old' }), '现在用的不是它'); has(P({ tool }), '旧版下载的 dws 还在', 'data-act="tool-keep"'); has(P({ tool, ai: { ...NO_AI, asked: false } }), 'AI 技能还没安装')
+})
+test('没装 AI 技能：开模式的地方说一句，旁边能装；装了、没登录、没有 bot 都不说；面板上不同时说两遍', () => {
+  const who = { login: { checked: true, who: { name: '甲', org: '假公司' }, all: [], step: null } }, no = { ...NO_AI, asked: false }, yes = { ...NO_AI, on: true }, SAY = '要先装 AI 技能，bot 才会', EV = { tab: 'events' }
+  for (const ui of [{ modes: true }, { modes: true, sure: true }]) { const t = P({ ...who, ai: no }, ui); has(t, SAY, 'data-act="ai-yes"'); not(t, 'hint-strip') } has(P({ ...who, ai: no }), 'hint-strip')
+  for (const mode of ['off', 'copilot', 'auto'] as const) has(W({ ...who, mode, modeBot: mode === 'off' ? null : { id: 'b1', name: '小甲' }, ai: NO_AI }, EV), SAY, 'data-act="ai" data-v="on"'); has(W({ ...who, ai: NO_AI }, { ...EV, sure: true }), SAY)
+  for (const s of [{ ...who, ai: yes }, { ai: no }, { ...who, ai: no, rows: [] }]) { not(P(s, { modes: true }), SAY); not(W(s, EV), SAY) }
 })

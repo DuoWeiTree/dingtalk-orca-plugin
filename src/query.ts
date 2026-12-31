@@ -11,7 +11,7 @@ import { BadAsk, LIMIT, LIMIT_MAX, TOPICS, when, type Ask, type Topic } from './
 import type { Inbox, Rec } from './store/inbox'
 export type Local = { /** 哪家公司；name 是不带人名的公司名；out 是这一家的登录过期了。 */ company?: string; name?: string; out?: boolean; who: string; box: Inbox | null; /** 这一类开着没有。 */ on: boolean; /** 有没有哪一类开着。 */ any: boolean; since: number; tips: string[] }
 const PARAMS = ['kind', 'company', 'person', 'group', 'word', 'from', 'to', 'since', 'page', 'limit'], KINDS = Object.entries(TOPICS).map(([k, x]) => `${k}（${x.name}）`).join('、')
-const DWS = '请改用 dws 查（看钉钉的那些技能）', PARTIAL = '这里只有开着以后送来的新建和变动，要看全部的请用 dws 查'
+const DWS = '请改用 dws 查（有 dingtalk- 开头的技能就先看它）', PARTIAL = '这里只有开着以后送来的新建和变动，要看全部的请用 dws 查'
 /** Windows 上的 curl 可能按系统自己的编码送中文过来，不是 UTF-8 的就按 GB18030 认。 */
 function decode(s: string): string {
   const b = Buffer.from(s.replace(/\+/g, ' ').replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16))), 'latin1')
@@ -59,7 +59,7 @@ export function createQuery(o: { log: Log; local(t: Topic): Local[] }) {
     const t0 = performance.now(), send = (code: number, x: object): void => { r.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(JSON.stringify(x) + '\n') }
     const refuse = (code: number, why: string): void => { q.resume(); log.say(`查询口拒绝了一次：${why}`); send(code, { ok: false, why }) }, got = Buffer.from(String(q.headers['x-key'] ?? '')), want = Buffer.from(key), [at, query = ''] = (q.url ?? '/').split('?', 2)
     if (q.headers.host !== here || q.headers.origin || q.headers['sec-fetch-site']) return refuse(403, '网页不能来查') // 网页发来的都带着这些
-    if (got.length !== want.length || !timingSafeEqual(got, want)) return refuse(401, '口令不对，请重新读一次技能里写的那个文件'); if (q.method !== 'GET') return refuse(405, '只能查，不能改'); if (at !== '/') return refuse(404, '没有这个地址')
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return refuse(401, '口令不对，请重新读一次 ask.conf'); if (q.method !== 'GET') return refuse(405, '只能查，不能改'); if (at !== '/') return refuse(404, '没有这个地址')
     let topic = ''; try {
       const a = read(query!); topic = TOPICS[a.topic].name; const x = answerAll(a, o.local(a.topic)); send(200, x.body)
       log.say(`查询口：查${topic}，${x.why ? `没查，${x.why}` : `给了 ${x.n} 条${x.more ? '，还有' : ''}${a.since ? '，只要新的' : ''}`}，${(performance.now() - t0).toFixed(1)}ms`) // 不抄查的词，不抄内容

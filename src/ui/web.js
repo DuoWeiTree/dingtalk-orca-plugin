@@ -8,7 +8,7 @@ const dark = matchMedia('(prefers-color-scheme: dark)'), paint = () => document.
 let state = /** @type {State | null} */ (null), fields = /** @type {FieldView[]} */ ([]), version = -1, over = false, wiping = false
 /** 还没确认的改动：换一页就作废。 */
 const NOTYET = { sure: false, ack: false, pick: '' }
-let ui = /** @type {Ui} */ ({ tab: 'connections', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, of: '', ...NOTYET })
+let ui = /** @type {Ui} */ ({ tab: 'connections', bot: '', manual: false, eye: false, leaving: false, filter: 'all', dirty: false, of: '', cutting: '', ...NOTYET })
 const show = () => { if (state && !over) { draw(app, page(state, fields, ui)); if (dialog.open) draw(dialog, wipeAsk(state, wiping)) } }
 const change = (/** @type {Partial<Ui>} */ x) => { ui = { ...ui, ...x }; show() }
 /** 后台没了，或者通行证作废了：Orca 关过、插件重启过。这一页没法再用，要重新打开。 */
@@ -40,7 +40,7 @@ const refill = () => { for (const i of prefs()) i.value = String(/** @type {Reco
 /** @type {Record<string, (d: DOMStringMap, el: HTMLElement) => unknown>} */
 const acts = {
   copy: (d, el) => copy(d.text ?? '', el),
-  tab: (d) => change({ tab: d.id ?? '', dirty: false, leaving: false, ...NOTYET }),
+  tab: (d) => change({ tab: d.id ?? '', dirty: false, leaving: false, cutting: '', ...NOTYET }),
   bot: (d) => change({ tab: 'connections', bot: d.id ?? '' }),
   files: (d) => { const c = state && chosen(state, ui)?.connection; return c && act('connection.save', { id: c.id, files: d.v }) },
   'person-in': (d) => act('person.add', { id: d.c, key: d.id }), 'person-out': (d) => act('person.remove', { id: d.c, key: d.id }), code: (d) => act('owner.code', { id: d.c }), reach: (d) => act('reach.read', { id: d.c }),
@@ -56,6 +56,7 @@ const acts = {
   add: () => toast('请在 Orca 右侧「钉钉」面板扫码加一家公司'), relogin: () => toast('请在 Orca 右侧「钉钉」面板重新登录这家公司'),
   leave: (d) => change(d.id ? { leaving: true, of: d.id } : { leaving: !ui.leaving }), 'login-out': async (d) => { await act('login.out', d.id ? { key: d.id } : {}); change({ leaving: false }) },
   prefer: (d) => act('login.prefer', { key: d.id }), see: (d) => change({ of: d.id ?? '' }), watch: (d) => act('company.watch', { key: d.id, on: d.v === 'on' }), 'company-retry': (d) => act('company.retry', { key: d.id }),
+  ai: (d) => act('ai.set', { install: d.v === 'on' }), tool: (d) => change({ cutting: d.id ?? '' }), 'tool-cut': async (d) => { await act('tool.remove', { which: d.id }); change({ cutting: '' }) },
   wipe: () => { if (!state) return; wiping = false; draw(dialog, ''); draw(dialog, wipeAsk(state, false)); dialog.showModal() },
   'wipe-no': () => dialog.close(), 'wipe-yes': async () => { const r = await act('wipe.all', { agreed: wiping, personal: input('#wipe-personal')?.checked ?? false }); dialog.close(); if (r.ok) change({ bot: '', manual: false }) }
 }

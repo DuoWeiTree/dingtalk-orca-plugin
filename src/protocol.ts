@@ -1,6 +1,8 @@
 // 界面（Orca 面板、本机网页）和后台说话的格式。密钥只从网页进来（手动连接用得到），从不出去。
 import type { Health, Overall, Problem } from './checks'
+import type { AiView } from './ai'
 import type { Status } from './dingtalk/registration'
+import type { Offer } from './dws'
 import type { Halt, Kind, Mode } from './events'
 import type { Files, Options } from './fields'
 import type { Issue } from './issues'
@@ -28,9 +30,9 @@ export type Traffic = {
 export type BotRow = { botId: string; botName: string; paused: boolean; gone: boolean; foundAt: number; connection: Connection | null }
 /** 正在进行、或者刚结束的一次扫码。STARTING 是正在要二维码。qr 在等扫和过期的时候有。 */
 export type Scan = { n: number; botId: string; botName: string; status: Status | 'STARTING'; qr: { size: number; path: string } | null; expiresAt: number; message: string; /** 连好了，但清掉过名单之类的：写一句给人看。 */ note: string }
-/** 登录的每一步。ENV 找登录工具，TOOL 没有就下载，CODE 要二维码，WAITING 等人扫。DENIED 是公司没开通，LIMITED 是公司开了但没给这个人；message 是钉钉的原话，admin 是管理员的名字，不知道就是空的。
+/** 登录的每一步。ENV 找登录工具，ASK 没有、问人要不要下载（要下载的是什么在 tool 里），TOOL 点了就下载，CODE 要二维码，WAITING 等人扫。DENIED 是公司没开通，LIMITED 是公司开了但没给这个人；message 是钉钉的原话，admin 是管理员的名字，不知道就是空的。
  * 在浏览器里登录的（web）：BROWSER 等人登录，UNOPENED 浏览器没打开、link 是要复制的网址，APPLY 公司没开通、等人申请或者换一家，APPROVING 等管理员批，UNAPPROVED 等到时间了还没批。 */
-export type LoginStep = { n: number; web: boolean; link: string; status: 'ENV' | 'TOOL' | 'CODE' | 'WAITING' | 'BROWSER' | 'UNOPENED' | 'APPLY' | 'APPROVING' | 'UNAPPROVED' | 'SUCCESS' | 'EXPIRED' | 'OFFLINE' | 'DENIED' | 'LIMITED' | 'ERROR'; qr: Scan['qr']; expiresAt: number; admin: string; message: string; /** 刚登录成的是谁。 */ who?: { name: string; org: string } }
+export type LoginStep = { n: number; web: boolean; link: string; tool: Offer | null; status: 'ENV' | 'ASK' | 'TOOL' | 'CODE' | 'WAITING' | 'BROWSER' | 'UNOPENED' | 'APPLY' | 'APPROVING' | 'UNAPPROVED' | 'SUCCESS' | 'EXPIRED' | 'OFFLINE' | 'DENIED' | 'LIMITED' | 'ERROR'; qr: Scan['qr']; expiresAt: number; admin: string; message: string; /** 刚登录成的是谁。 */ who?: { name: string; org: string } }
 /** 登录着的一家。key 是代号；current 是默认账号；expired 是登录过期了，要重新扫码。 */
 export type Signed = { key: string; org: string; name: string; current: boolean; state: 'ok' | 'expired'; until: number }
 /** 这台电脑上的钉钉登录，所有 bot 共用，可以同时有几家。who 是默认那一家的人；checked 之前还不知道有没有登录。 */
@@ -48,8 +50,12 @@ export type State = {
   events: EventRow[]; /** 个人事件是哪一种模式，交给哪个 bot。 */ mode: Mode; modeBot: { id: string; name: string } | null; /** 最近一次选的 bot。 */ modeLast: string; /** 该监听却停着的原因。 */ halt: Halt | null; /** 个人事件存在哪，没存过就是空的。 */ personal: string
   /** 有凭据、但没交给任何 bot 的机器人（旧版可以只存凭据）。 */
   spare: { id: string; robotName: string }[]
+  /** 给 AI 的技能装了没有。 */ ai: AiView; tool: Tool
   options: Options; root: string; /** 插件是哪一版，没读到就是空的，界面上写「v?」。 */ version: string
 }
+/** 插件放的 dws。mine 是现在下载的，old 是旧版放在官方位置的，没有就是空的；used 是现在用的就是它；ask 是面板上还要不要提一句旧的那份。 */
+export type Tool = { mine: Dws | null; old: Dws | null; ask: boolean }
+export type Dws = { place: string; used: boolean }
 export type Done = { ok: boolean; message: string }
 /** 浏览器没打开时，url 给面板，改用 Orca 自带的办法打开。 */
 export type Opened = Done & { url?: string }
@@ -66,6 +72,12 @@ export type Actions = {
   /** 一家的提醒开不开；retry 是没开成的再试一次。 */
   'company.watch': { input: { key: string; on: boolean }; output: Done }
   'company.retry': { input: { key: string }; output: Done }
+  /** 装、移除给 AI 的技能。面板上关掉那行提示也算选了不装。 */
+  'ai.set': { input: { install: boolean }; output: Done }
+  /** 删掉插件放的 dws。 */
+  'tool.remove': { input: { which: string }; output: Done }
+  /** 旧版放的那份不删，面板上不再提。 */
+  'tool.keep': { output: Done }
   /** 换模式。副驾驶和全自动要给 bot；已经开着时也用来换 bot。换成全自动要 agreed。 */
   'event.mode': { input: { mode: string; botId?: string; agreed?: boolean }; output: Done }
 }
@@ -81,7 +93,7 @@ export type PanelActions = {
   'web.open': { input: { tab?: string; bot?: string }; output: Opened }
   'scan.open': { output: Opened }
   /** 开始登录，也用来换一个码、重试、再加一家。已经登录着的不会退出。 */
-  'login.start': { input: { web?: boolean }; output: Done }
+  'login.start': { input: { web?: boolean; /** 看过要下载什么，点了「下载」。 */ agreed?: boolean }; output: Done }
   /** 不登了，或者看完结果收起来。 */
   'login.close': { output: null }
   'login.open': { output: Opened }

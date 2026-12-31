@@ -1,75 +1,133 @@
-# 钉钉 Orca 插件
+# DingTalk (Unofficial) for Orca（钉钉）
 
-把钉钉接进 Orca：在钉钉里跟机器人说话，由你选的 Orca bot 回答。
+English | [简体中文](README.zh-CN.md)
 
-## 现在能做什么
+Connects DingTalk to [Orca](https://orca.dev): a bot you choose watches your DingTalk for you, and answers people who message a DingTalk robot.
 
-- **扫码登录钉钉。** 登录一次，这台电脑上的 bot 就能用你的钉钉查日历、待办、文档等。
-- **副驾驶：替你看着钉钉。** 选一个 bot，你本人收到的私聊、群消息、邮件、日历、审批、待办、会议都交给它，有新情况就在 Orca 里提醒你。插件不会替它往钉钉发东西。默认不开，不开就不监听、不占内存。
-- **全自动：假期里替你办。** 选好的 bot 自己判断、替你办，私聊和 @ 你的可以用你的名义回复，同一个会话一小时最多 5 次。说到钱、合同、人事、要承诺时间的，不替你回，在 Orca 里建事项等你定。开之前要勾选确认，点一下就能停。
-- **给 bot 连钉钉机器人。** 手机钉钉扫一下，选一个已有的机器人或者新建一个，不用填编号和密钥。
-- **同事也能找它。** 在钉钉里搜得到它的人，发消息它都会理；别人要批的事，会进你在 Orca 里的事项。谁搜得到，由公司管理员在钉钉里管。
-- **收发图片和文件。** bot 看得到你发的图片和文件，也能把自己文件夹里的发回钉钉。
+**Unofficial community plugin. Not affiliated with or endorsed by DingTalk.**
 
-副驾驶或全自动开着时，也可以直接问 bot「张三今天跟我说了什么」，它会先查这台电脑上存下的。
+The interface is in Chinese. The Chinese labels are given in brackets below.
 
-## 要求
+![The plugin in Copilot mode: the bot reports a new direct message in an Orca chat, and the mode menu is open in the side panel](assets/shot-copilot.webp)
 
-- Orca 1.4.323 或更新，里面至少有一个 bot；手机上有钉钉。
-- **只在 Linux 上验过，macOS 和 Windows 还没验。**
-- 发图片和文件只用模拟的钉钉验过，还没用真的机器人试过。
-- 副驾驶和全自动也只用模拟的钉钉和模拟的 bot 验过，还没用真的账号试过。
-- 公司要先在钉钉管理后台开通「CLI 数据访问权限」，才能登录钉钉。这是钉钉对它的命令行工具 dws 的要求，直接用 dws 也一样。在多家公司的，登录时要选已经开通的那家。没开通的，登录被拒以后点「在浏览器里登录」，可以重新选公司，也能当场向管理员申请。
-- 电脑上没有登录工具 dws 时，插件会自己下载一份，放在你的用户文件夹下的 `.local/bin` 里（Windows 上是 `%USERPROFILE%\.local\bin`），不用开命令行。本来就有的，直接用那一份。
+## What it does
 
-## 安装
+### 1. Three modes for your personal DingTalk events
+
+You choose how much the bot does with what reaches you in DingTalk. Switch at any time from the side panel.
+
+**Silent (静默)** is the default. Nothing is listened to and no memory is used. When you need something, ask a bot to look it up.
+
+![Silent mode is selected on the settings page](assets/shot-silent.webp)
+
+**Copilot (副驾驶)** is for working hours. New messages, approvals and so on go to the bot you choose, and it tells you about them in an Orca chat (picture at the top). The plugin sends nothing to DingTalk for it.
+
+**Autopilot (全自动)** is for days off. The bot decides and acts for you, and can reply in your name to direct messages and to @mentions. You have to confirm before it starts, and one click stops it. At most 5 replies an hour go to the same conversation. Messages about money, contracts, staffing or deadlines are not answered; the bot is asked to leave them for you as an item in Orca. The plugin spots these by keywords, so it can miss some.
+
+![Autopilot is running; a banner in the panel has a button to switch back](assets/shot-autopilot.webp)
+
+### 2. Several DingTalk companies at the same time
+
+Sign in to more than one company and get reminders from all of them. Adding a company does not sign you out of the others. You can turn reminders off for a single company. If the same item arrives through two companies, you are told once.
+
+![Two demo companies are signed in, each with its own reminder switch](assets/shot-accounts.webp)
+
+### 3. A switch for every kind of event
+
+Direct messages, group messages, @mentions, mail, calendar, approvals, to-dos and meetings each have their own switch and show whether they are being received.
+
+![The list of eight event kinds; two are switched off](assets/shot-events.webp)
+
+### 4. Create a DingTalk robot by scanning a code
+
+Click Connect (连接) next to a bot and scan the code with DingTalk on your phone. Pick a robot you already have or create a new one. There are no IDs or keys to fill in. Then you and your colleagues can talk to the bot in DingTalk, and send it pictures and files. This part is optional.
+
+![A QR code for connecting a robot is shown in the side panel](assets/shot-robot.webp)
+
+## Install
+
+**From the Orca community directory** (once the plugin is listed there): find “DingTalk (Unofficial)” and click install.
+
+**From the command line:**
 
 ```
 orca plugin install DuoWeiTree/dingtalk-orca-plugin
 ```
 
-Linux 上如果没有 `orca` 这个命令，换成 `orca-ide`，下面也一样。
+On Linux the command may be called `orca-ide`. The first run only lists what the plugin asks for and prints a second command with an approval code. Run that one if you agree. It should ask for exactly two things:
 
-第一次运行不会马上装，会先列出它要的权限，并给出一条带批准码的命令。看过没问题，再运行那一条。权限应该只有两条：
-
-| 权限 | 为什么要 |
+| Permission | Why |
 |---|---|
-| 以你的账号在电脑上运行自己的程序 | 要一直和钉钉保持连接，还要把消息交给 bot、把回答取回来 |
-| 在自己的加密文件里存取机密 | 存机器人的密钥和钉钉给的临时回复地址 |
+| Run its own program on your computer as you | To stay connected to DingTalk and pass messages to and from the bot |
+| Keep secrets in its own encrypted file | To store robot keys and DingTalk's temporary reply addresses |
 
-另外会加一个面板、两个命令、一个状态栏图标。多出别的就不要批准。
+It also adds one panel, two commands and one status bar item.
 
-装好后点最下面状态栏的「钉钉」，打开面板，照着扫码。每一步怎么做、出问题怎么办，见[使用说明](docs/使用说明.md)。
+To update: `orca plugin update duoweitree.dingtalk`
 
-## 更新
+## First use
 
-```
-orca plugin update duoweitree.dingtalk
-```
+1. Click DingTalk (钉钉) in the status bar to open the panel.
+2. If the computer has no `dws` (DingTalk's official command-line tool), the panel shows the version, size, source and location, and asks before downloading it.
+3. Scan the code with DingTalk on your phone to sign in.
+4. Click the button at the bottom left of the panel and choose a mode and a bot.
+5. Optional: click Connect (连接) next to a bot to link a DingTalk robot.
+6. Optional: open More settings (更多设置) → Other settings (其他设置) and install the AI skills.
 
-新版没有多要权限，就不用再批准，也不用重新扫码。多要了会停下来等你批准，批准前旧版照常用。
+Details and troubleshooting are in the [user guide](docs/使用说明.md) (Chinese).
 
-## 数据和卸载
+## Permissions, privacy and local data
 
-| 东西 | 在哪 | 卸载插件时 |
+**The bot works with your account.** Everything the plugin and its bots do runs as you on this computer. Anyone who can message the robot is using that bot's access, so pick a separate bot for colleagues. The limits described above cover what goes through the plugin. A bot can also use your DingTalk sign-in directly, and the plugin cannot stop that.
+
+**Where it connects:** DingTalk's servers, and `registry.npmmirror.com` only when you agree to download `dws`. The plugin has no server of its own and sends no usage data. The bot you choose sends what it reads to its own AI provider.
+
+**What is stored on your computer:**
+
+| What | Where (`~` is your user folder) | When you uninstall |
 |---|---|---|
-| 设置、消息记录、附件、日志 | home 下的 `.dingtalk-orca` | 不删 |
-| 机器人的密钥 | Orca 的机密存储，由系统密码库加密 | 删掉 |
-| 收到的本人消息、邮件、日历等，和它们的附件 | home 下的 `.dws/orca-dingtalk` | 不删 |
-| 告诉 AI 怎么用这个插件的技能 `orca-dingtalk` | home 下的 `.agents/skills` 和 `.claude/skills` | 收走，停用时也一样 |
-| 钉钉登录、它的命令行工具 dws、dws 自带的 `dingtalk-` 开头的技能 | home 下的 `.dws`、`.local/bin` 和上面两个技能文件夹 | 不删 |
-| 钉钉里的机器人 | 钉钉 | 不删 |
+| Settings, robot message records, attachments, logs | `~/.dingtalk-orca` | Kept |
+| `dws`, if the plugin downloaded it | `~/.dingtalk-orca/bin` | Kept |
+| Your personal events: messages, mail, calendar and so on, for 180 days | `~/.dws/orca-dingtalk` | Kept |
+| DingTalk sign-in, managed by `dws` | `~/.dws` | Kept |
+| Robot keys | Orca's encrypted secret storage | Deleted |
+| AI skills, if you installed them | `~/.agents/skills`, and `~/.claude/skills` if `~/.claude` exists | Removed |
 
-电脑上没有 dws 时，插件才会从 npm 的国内镜像下载一份，核对校验值后使用。
+**About `dws`.** The plugin uses the `dws` you already have. Otherwise it offers to download version 1.0.74. The expected SHA-512 is written in the plugin; if the download does not match, nothing is saved. It is not added to your PATH.
 
-```
-orca plugin uninstall duoweitree.dingtalk
-```
+**About AI skills.** They teach AI tools on this computer to use DingTalk. They are **not installed by default**. One button installs both sets:
 
-想全部清掉，先在设置网页的「账号与数据」里点「删除全部设置和记录」，再卸载。收到的本人消息等要另外勾上「同时删除已保存的个人事件」才删。
+- `orca-dingtalk`, which comes with the plugin
+- the skills whose names start with `dingtalk-`, which come with `dws` (16 in version 1.0.74)
 
-## 许可
+The settings page lists every path. A skill of the same name that is already there is left alone. The choice is saved in `~/.dingtalk-orca/ai-skill.json` as `{"install": true}` or `{"install": false}`; setup tools may write this file in advance. The skills are taken away whenever the plugin stops and put back when it starts.
 
-[MIT](LICENSE)。
+**Upgrading from 0.4.2 or earlier.** Those versions installed skills and `dws` without asking. The old `orca-dingtalk` is removed. The old `dingtalk-` skills stay, because the plugin cannot tell who installed them; delete them by hand if you do not want them. If the plugin's logs show that it put `dws` in `~/.local/bin`, it offers to delete that copy.
 
-用到的别人的代码：`src/vendor/qrcode.mjs`，Kazuhiko Arase 的 QR Code Generator，MIT 许可，版权说明在文件开头。
+**To remove everything:**
+
+1. In More settings (更多设置) → Accounts and data (账号与数据), delete all settings and records. Tick the box to delete saved personal events too.
+2. Sign out in the panel.
+3. In Other settings (其他设置), remove `dws`.
+4. Run `orca plugin uninstall duoweitree.dingtalk`.
+5. Delete the folder `~/.dingtalk-orca`.
+
+Robots you created stay in DingTalk. Delete them in the [DingTalk developer console](https://open-dev.dingtalk.com).
+
+## Requirements and known limits
+
+- Orca 1.4.323 or later with at least one bot, and DingTalk on your phone.
+- To sign in, your company must have enabled “CLI data access” (CLI 数据访问权限) in the DingTalk admin console. This is DingTalk's rule for `dws`. If it is off, you can send a request to the admin while signing in.
+- Tested on Linux. Handling of `PATH`, and keeping DingTalk's authorisation page from opening by itself, have not been tried on real Windows or macOS computers.
+- Copilot has been used with one real account, on Linux.
+- Autopilot has only been tested with a simulated DingTalk, never with a real account.
+- Sending pictures and files has only been tested with a simulated DingTalk.
+- Reading who can find the robot in DingTalk, new in 0.5.0, has not been run with a real account.
+- Each signed-in company uses about 200 MB of memory in Copilot and Autopilot.
+- Messages sent to the robot while Orca is closed are not received later.
+
+## License
+
+[MIT](LICENSE). `src/vendor/qrcode.mjs` is Kazuhiko Arase's QR Code Generator, also MIT; its notice is at the top of the file.
+
+**Development:** `npm install`, `npm run types`, then `npm run typecheck` and `npm test`.

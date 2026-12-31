@@ -1,16 +1,18 @@
-// 钉钉登录：本来就登录着的不动它；扫码、换账号、退出、没开通、没网；没有登录工具就下载；手动连接的机器人认主人。
+// 钉钉登录：本来就登录着的不动它；扫码、换账号、退出、没开通、没网；没有 dws 先问再下载；旧版放的 dws；手动连接的机器人认主人。
+import { createHash } from 'node:crypto'
 import { assert } from 'orca/testing'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Login, State } from '../src/protocol'
 import { COLLEAGUE } from '../src/orca/mail'
+import { oldDws, removeDws } from '../src/dws'
 import { readFailure, readList, readLink, readPage, readPlace, readWebFailure } from '../src/login'
 import { B, box, quiet, test, until } from './box'
 import { BACK, CODE, fakeDws, fakeMirror, idOf, ME, OTHER, PAGE, THREE, TWO, type Plan } from './dws'
-import { BROWSER, CLIENT, OPENED, answer } from './help'
+import { BROWSER, CLIENT, OPENED, answer, tmp } from './help'
 const HOME = process.env.HOME!, PLACE = path.join(HOME, '.local/bin/dws')
-async function pc(plan: Plan = {}, options: object = {}, bindings: object[] = []) {
-  const d = fakeDws(plan), b = await box({ bindings, options: { dwsCli: d.cli, ...options } })
+async function pc(plan: Plan = {}, options: object = {}, bindings: object[] = [], before?: (root: string) => void) {
+  const d = fakeDws(plan), b = await box({ bindings, options: { dwsCli: d.cli, ...options }, before })
   const is = (what: string, ok: (l: Login, s: State) => unknown) => until<State | false>(what, async () => { const s = await b.state(); return ok(s.login, s) ? s : false })
   return { ...b, dws: d, is, at: (x: string) => is(`登录 ${x}`, (l) => l.step?.status === x), open: () => b.ask('panel.here') }
 }
@@ -21,14 +23,14 @@ test('本来就登录着：直接显示是谁，不出码，不下载，除了�
   const b = await pc({ in: [ME] }), s = await b.is('认出来', (l) => l.who); await b.open(); await b.open(); await quiet(300)
   assert.deepEqual([s.login.who, s.view.at, (await b.state()).login.step], [{ name: '小测', org: '假公司' }, 'list', null]); assert.deepEqual([...new Set(b.dws.calls())], ['profile list -f json | direct,zh']); assert.ok(!existsSync(path.join(HOME, '.dws'))); clean(b)
 })
-test('没登录：停在登录那一屏，有人看才出码；扫了显示是谁，技能装一次；倒计时按 dws 真会等的 10 分钟', async () => {
+test('没登录：停在登录那一屏，有人看才出码；扫了显示是谁，不自己装技能；倒计时按 dws 真会等的 10 分钟', async () => {
   const b = await pc(); await b.is('登录那一屏', (_, s) => s.view.at === 'login'); await quiet(200); assert.deepEqual(b.dws.did('auth login'), []); await b.open(); const s = await b.at('WAITING'); assert.ok(s.login.step!.qr); const left = s.login.step!.expiresAt - Date.now(); assert.ok(left > 590000 && left <= 600000, String(left))
   await b.open(); assert.equal(b.dws.did('auth login').length, 1); b.dws.set({ next: 'lost' }); await b.is('说问不到', (l) => /会一直重试/.test(l.step?.message ?? '')); b.dws.set({ next: 'wait' }); await b.is('又通了', (l) => l.step?.message === ''); b.dws.set({ next: 'ok' }); const t = await b.at('SUCCESS')
-  assert.deepEqual(t.login.who, { name: '小测', org: '假公司' }); assert.equal(b.dws.did('skill setup --yes').length, 1); await b.ask('login.close'); const e = await b.state(); assert.deepEqual([e.view.at, e.login.step], ['list', null]); clean(b)
+  assert.deepEqual(t.login.who, { name: '小测', org: '假公司' }); assert.deepEqual(b.dws.did('skill'), []); await b.ask('login.close'); const e = await b.state(); assert.deepEqual([e.view.at, e.login.step], ['list', null]); clean(b)
 })
-test('能换一个码；能返回，返回后不再自己跳回来；钉钉技能本来就有的不装', async () => {
+test('能换一个码；能返回，返回后不再自己跳回来', async () => {
   const b = await pc(); await b.is('登录那一屏', (_, s) => s.view.at === 'login'); await b.open(); const n = (await b.at('WAITING')).login.step!.n; await b.ask('login.start'); await b.is('新的码', (l) => l.step?.status === 'WAITING' && l.step.n > n); await b.ask('login.close'); await b.open(); await quiet(200)
-  assert.equal((await b.state()).view.at, 'list'); assert.equal(b.dws.did('auth login').length, 2); const own = path.join(HOME, '.claude/skills/dingtalk-mine'); mkdirSync(own, { recursive: true }); b.dws.set({ next: 'ok' }); await b.ask('login.start'); await b.at('SUCCESS'); assert.match(b.logs(), /登录取消了：换一个码，等了 \d+ 秒，停在 WAITING[\s\S]*登录取消了：点了返回/); assert.deepEqual(b.dws.did('skill'), []); rmSync(own, { recursive: true })
+  assert.equal((await b.state()).view.at, 'list'); assert.equal(b.dws.did('auth login').length, 2); b.dws.set({ next: 'ok' }); await b.ask('login.start'); await b.at('SUCCESS'); assert.match(b.logs(), /登录取消了：换一个码，等了 \d+ 秒，停在 WAITING[\s\S]*登录取消了：点了返回/); assert.deepEqual(b.dws.did('skill'), [])
 })
 test('没登成：没开通（有没有管理员名字）、码过期、没网、手机上不同意，各说各的', async () => {
   const no = '您暂无 CLI 数据访问权限，请联系管理员开启', b = await pc({ next: no, banner: '⚠️  您暂无 CLI 数据访问权限\n\n   组织主管理员：张三、李四\n   请联系组织主管理员开启后重新登录。\n' }); await b.ask('login.start'); const d = (await b.at('DENIED')).login.step!; assert.deepEqual([d.admin, d.message], ['张三、李四', no]); assert.match(b.logs(), /扫码以后的原话：.*您暂无 CLI 数据访问权限.*组织主管理员：（名字写在面板上）/); assert.match(b.logs(), /dws 没说授权到了哪家公司/); assert.ok(!b.logs().includes('张三'))
@@ -80,14 +82,32 @@ test('认主人：对着登录着的每一家认，机器人建在不是默认�
 test('登录状态读不出来，不当成没登录，也不去出码', async () => {
   const b = await pc({ in: [{ ...ME, state: 'unavailable' }] }); await b.is('查过了', (l) => l.checked); await b.open(); await quiet(200); assert.equal((await b.state()).view.at, 'list'); assert.deepEqual(b.dws.did('auth login'), []); assert.match(b.logs(), /查不清钉钉登录着没有，.*「假公司」的登录读不出来/)
 })
-test('没有登录工具：下载、核对、放到默认位置，再出码；校验不对的不用；没网说没网；那里有别的东西不盖掉', async () => {
-  const d = fakeDws(), m = await fakeMirror(d.code), b = await pc({}, { dwsCli: '', npmBase: m.base })
+test('没有 dws：先问，写清下什么、多大、放哪；没点就不下载；点了才下，放在插件自己的文件夹；校验不对的不落地；没网说没网', async () => {
+  const d = fakeDws(), m = await fakeMirror(d.code), b = await pc({}, { dwsCli: '', npmBase: m.base }), at = path.join(b.root, 'bin/dws'), get = () => b.ask('login.start', { agreed: true })
   try {
-    m.spoil = true; await b.is('登录那一屏', (_, s) => s.view.at === 'login'); await b.open(); assert.match((await b.at('ERROR')).login.step!.message, /校验不对/); assert.ok(!existsSync(PLACE)); mkdirSync(path.dirname(PLACE), { recursive: true }); writeFileSync(PLACE, '别人的'); await b.ask('login.start'); assert.match((await b.at('ERROR')).login.step!.message, /已经有一份/); assert.equal(readFileSync(PLACE, 'utf8'), '别人的'); rmSync(PLACE)
-    m.spoil = false; d.set({ noVersion: true }); await b.ask('login.start'); await b.is('运行不了', (l) => /运行不了/.test(l.step?.message ?? '')); assert.ok(!existsSync(PLACE)); d.set({ noVersion: false }); await b.ask('login.start'); await b.at('WAITING'); assert.equal(statSync(PLACE).mode & 0o777, 0o755); assert.deepEqual(readdirSync(path.dirname(PLACE)), ['dws']); assert.match(b.logs(), /下载登录工具成功：127\.0\.0\.1:\d+\/p\.tgz，HTTP 200/)
-    const hits = m.hits.length; await b.ask('login.start'); await quiet(200); await b.at('WAITING'); assert.equal(m.hits.length, hits)
-  } finally { m.close(); rmSync(PLACE, { force: true }) }
-  await b.close(); const off = await pc({}, { dwsCli: '', npmBase: m.base }); await off.ask('login.start'); await off.at('OFFLINE'); assert.match(off.logs(), /查登录工具的版本第 2 次失败：.*ECONNREFUSED/)
+    await b.is('登录那一屏', (_, s) => s.view.at === 'login'); await b.open(); const t = (await b.at('ASK')).login.step!.tool!; assert.deepEqual([t.version, t.place, t.from], ['1.0.74', at, new URL(m.base).host]); await b.ask('login.start'); await b.at('ASK'); await quiet(200); assert.deepEqual([m.hits, existsSync(at)], [[], false]); assert.match(b.logs(), /先问要不要下载：版本 1\.0\.74/)
+    m.spoil = true; await get(); assert.match((await b.at('ERROR')).login.step!.message, /校验不对，没有使用，也没有写到电脑上/); assert.ok(!existsSync(path.dirname(at))); assert.match(b.logs(), /登录工具校验不对，没有写到电脑上：.*应该是 \d+ 字节、SHA-512 .*下载到的是 \d+ 字节/)
+    m.spoil = false; d.set({ noVersion: true }); await get(); await b.is('运行不了', (l) => /运行不了/.test(l.step?.message ?? '')); assert.ok(!existsSync(at)); d.set({ noVersion: false }); await get(); await b.at('WAITING'); assert.equal(statSync(at).mode & 0o777, 0o755); assert.deepEqual(readdirSync(path.dirname(at)), ['dws']); assert.ok(!existsSync(PLACE)); assert.match(b.logs(), /下载登录工具成功：127\.0\.0\.1:\d+\/dingtalk-workspace-cli-\S+-1\.0\.74\.tgz，HTTP 200/)
+    const hits = m.hits.length; await b.ask('login.start'); await quiet(200); await b.at('WAITING'); assert.equal(m.hits.length, hits); assert.deepEqual((await b.state()).tool, { mine: { place: at, used: true }, old: null, ask: false })
+    await b.ask('login.close'); const r = await b.ask('tool.remove', { which: 'mine' }) as { ok: boolean }; assert.ok(r.ok); assert.ok(!existsSync(path.dirname(at))); await b.is('没有了', (_, s) => !s.tool.mine); await b.ask('login.start'); await b.at('ASK')
+  } finally { m.close() }
+  await b.close(); const off = await pc({}, { dwsCli: '', npmBase: m.base }); await off.ask('login.start', { agreed: true }); await off.at('OFFLINE'); assert.match(off.logs(), /下载登录工具第 2 次失败：.*ECONNREFUSED/)
+})
+test('删 dws：它自己放在旁边的文件一起删；内容和清单对不上的、别人的，都不动', async () => {
+  const sha = (x: string): string => createHash('sha256').update(x).digest('hex'), said: string[] = [], log = { say: (s: string) => said.push(s) } as never
+  const put = (lib: string, owner = 'dws.runtimepayload', name = 'lib.so'): string => { const d = tmp(); for (const [f, t] of Object.entries({ dws: 'x', 'lib.so': lib, 'skt.bin': 'cfg', '.dws-runtime.lock': '', 别的程序: 'y', '.dws-runtime-manifest.json': JSON.stringify({ owner, manifest: { library: name, library_sha256: sha('lib'), config: 'skt.bin', config_sha256: sha('cfg') } }) })) writeFileSync(path.join(d, f), t); return d }
+  const left = (d: string): string[] => { assert.equal(removeDws(path.join(d, 'dws'), log), ''); return readdirSync(d).sort() }
+  assert.deepEqual(left(put('lib')), ['别的程序']); assert.deepEqual(left(put('改过了')), ['lib.so', '别的程序']); assert.match(said.join('\n'), /旁边的 lib\.so、skt\.bin[\s\S]*对不上，不动它/)
+  assert.equal(left(put('lib', '别人')).length, 5); assert.ok(left(put('lib', undefined, '../lib.so')).includes('lib.so')); assert.match(removeDws(path.join(tmp(), 'dws'), log), /ENOENT/)
+})
+test('电脑上本来就有 dws：直接用，不问也不下载；旧版放的那份，日志里位置、大小、时间都对得上才提，点了才删；对不上的不提', async () => {
+  const d = fakeDws(), logs = (size: number, at = Date.now()): string => { const dir = tmp(), t = new Date(at).toISOString(); writeFileSync(path.join(dir, `${t.slice(0, 10)}.log`), `${t} 取出登录工具成功：从 dws.tar.gz（9 字节）里取出 dws，${size} 字节，1ms\n${t} 登录工具装好了：${PLACE}，版本 1.0.70，一共 9ms\n`); return dir }, n = Buffer.byteLength(d.code), said: string[] = [], log = { say: (s: string) => said.push(s) } as never
+  mkdirSync(path.dirname(PLACE), { recursive: true }); writeFileSync(PLACE, d.code, { mode: 0o755 })
+  try {
+    assert.equal(oldDws(logs(n), log), PLACE); assert.equal(oldDws(logs(n + 1), log), null); assert.equal(oldDws(logs(n, Date.now() - 3600000), log), null); assert.equal(oldDws(tmp(), log), null); assert.match(said.join('\n'), /位置、大小、时间都对得上[\s\S]*大小对不上[\s\S]*时间对不上[\s\S]*日志里没有放过它/)
+    const b = await pc({}, { dwsCli: '' }); await b.ask('login.start'); await b.at('WAITING'); assert.deepEqual((await b.state()).tool, { mine: null, old: null, ask: false }); assert.equal((await b.ask('tool.remove', { which: 'old' }) as { ok: boolean }).ok, false); assert.ok(existsSync(PLACE)); await b.close()
+    const from = logs(n), c = await pc({}, { dwsCli: '' }, [], (root) => cpSync(from, path.join(root, 'logs'), { recursive: true })); await c.is('提一句', (_, s) => s.tool.ask); assert.deepEqual((await c.state()).tool.old, { place: PLACE, used: true }); await c.ask('tool.keep'); assert.equal((await c.state()).tool.ask, false); assert.ok(existsSync(PLACE)); assert.ok((await c.ask('tool.remove', { which: 'old' }) as { ok: boolean }).ok); assert.ok(!existsSync(PLACE)); await c.is('没有了', (_, s) => !s.tool.old)
+  } finally { rmSync(PLACE, { force: true }) }
 })
 test('手动连接的机器人：第一条私聊的公司和人都和登录一样，就是主人，那句话照样答；后面的不再问', async () => {
   const b = await pc({ in: [ME] }, {}, [BARE]); await b.is('认出来', (l) => l.who); b.push('帮我看看。', SAY); b.push('还有这个。', SAY); const s = await b.letter(); assert.match(s.body, /帮我看看。[\s\S]*还有这个。/); answer(b.dir, s, '好的'); assert.match(await b.said().then((x) => x.text), /好的/)

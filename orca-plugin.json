@@ -1,9 +1,17 @@
 {
   "manifestVersion": 2,
   "id": "dingtalk",
-  "name": "钉钉",
+  "name": "钉钉（非官方）",
   "version": "0.5.0",
-  "description": "把钉钉机器人收到的消息交给 Orca bot，再把回答发回钉钉。",
+  "description": "让本机的 Orca bot 接上钉钉：机器人代答，个人事件提醒。非官方社区插件，与钉钉无隶属关系、未获其认可。 / Connects your Orca bots to DingTalk: robot replies and personal event alerts. Unofficial community plugin, not affiliated with or endorsed by DingTalk.",
+  "icon": "assets/icon.webp",
+  "cover": { "path": "assets/cover.webp", "alt": "DingTalk (Unofficial) for Orca: the plugin panel with the Silent, Copilot and Autopilot modes" },
+  "screenshots": [
+    { "path": "assets/shot-copilot.webp", "alt": "Copilot mode: the bot reports new DingTalk messages in an Orca chat. The panel menu offers Silent, Copilot and Autopilot" },
+    { "path": "assets/shot-accounts.webp", "alt": "Two DingTalk companies signed in at the same time, each with its own reminder switch" },
+    { "path": "assets/shot-events.webp", "alt": "A switch for each kind of personal event: messages, mail, calendar, approvals, to-dos and meetings" },
+    { "path": "assets/shot-robot.webp", "alt": "Scan a QR code with DingTalk on your phone to choose or create a robot for a bot" }
+  ],
   "license": "MIT",
   "repository": "https://github.com/DuoWeiTree/dingtalk-orca-plugin",
   "homepage": "https://github.com/DuoWeiTree/dingtalk-orca-plugin",

@@ -86,7 +86,7 @@ export const EVENTS = /** @type {const} */ ([
 /** @import { State } from '../protocol' */
 /** 三种模式：编号、名字、什么时候用、面板里的短说明、网页里的说明、图标。 */
 export const MODES = /** @type {const} */ ([
-  ['off', '默认', '平时', '不监听，最省内存', '不监听、最省内存，需要时让 AI 去查。', 'modeOff'], ['copilot', '副驾驶', '工作时', '监听并提醒，不动手', '监听全部事件，只提醒你、不自己动手。', 'modeCopilot'], ['auto', '全自动', '假期', '代你判断、回复和办事', '监听全部事件，自己判断、代你回复办事。', 'modeAuto']])
+  ['off', '静默', '平时', '不监听，最省内存', '不监听、最省内存，需要时让 AI 去查。', 'modeOff'], ['copilot', '副驾驶', '工作时', '监听并提醒，不动手', '监听全部事件，只提醒你、不自己动手。', 'modeCopilot'], ['auto', '全自动', '假期', '代你判断、回复和办事', '监听全部事件，自己判断、代你回复办事。', 'modeAuto']])
 /** 个人事件现在怎样，面板和网页都照这个说。at：login 没登录，choose 升级来的还没选 bot，stop 该监听却停着，off 默认，copilot、auto 正常开着。
  * failed 是要人处理的有几项；none 是全自动开着却一项都没收着；auth 是现在不能发，只提醒；others 是能换过去的 bot；pick 是下拉框里该选中的那一个。 @param {State} s @param {string} picked */
 export function modeOf(s, picked = '') {
@@ -103,6 +103,8 @@ export const versionOf = (v) => html`<span class="plugin-version tabular">v${v |
 export const leaveAsk = (s, key) => { const c = s.companies.find((x) => x.key === key); return c && several(s) ? `退出「${c.org}」？本机 bot 将用不了这家公司的钉钉，${s.companies.filter((x) => x.key !== key).map((x) => x.org).join('、')}不受影响。` : '退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。' }
 /** 整台电脑是全自动，这一家还只提醒时，停在「只提醒」上看到的。 @param {import('../protocol').Company} c */
 export const quietTip = (c) => (c.why || '全自动还没算上这一家，点一下确认')
+/** 没装 AI 技能时，在开模式的地方说一句。 */
+export const NEED_SKILL = '要先装 AI 技能，bot 才会查聊天记录、建日程、写文档'
 /** 停着的那一句。 @param {ReturnType<typeof modeOf>} m */
 export const stopped = (m) => (m.none ? `有 ${m.bad} 项事件没开成，全自动已暂停` : m.auth ? `${m.halt?.why === 'auth' ? '钉钉要你先授权' : m.halt?.why === 'self' ? '还没认准哪些消息是你自己发的' : '公司的钉钉不让这样做'}，全自动已暂停` : `「${m.name}」${m.halt?.why === 'gone' ? '已被删除' : '已暂停'}，${m.mode === 'auto' ? '全自动已暂停' : m.halt?.why === 'gone' ? '监听已暂停' : '提醒已暂停'}`)
 
