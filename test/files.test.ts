@@ -36,6 +36,10 @@ test('配置里个别项不对：逐条说出来；范围写错只会变窄，�
   assert.equal(config.bindings.length, 1); const b = config.bindings[0]!; assert.equal(b.robot?.clientId, 'c'); assert.equal(b.owner, null); assert.deepEqual(b.access, { ...ACCESS_DEFAULTS, list: [who] }); assert.deepEqual(config.options, DEFAULTS)
 })
 test('每个配置项都有说明，默认值自己合格', () => { for (const k of Object.keys(FIELDS) as (keyof Options)[]) { assert.ok(FIELDS[k].label && (FIELDS[k].note || ['urgentSeconds', 'slowMinutes', 'autoLimit'].includes(k)), k); assert.equal(optionProblem(k, FIELDS[k].def), '') } })
+test('日志：文件夹准备好之前说的话补写进文件，排在最前面，只写一次', () => {
+  const log = createLog(() => {}), d = tmp(); log.hideSecret('a-secret'); log.say('插件启动：1.2.3 a-secret'); log.open(d, 14); log.say('后来的'); log.open(d, 14)
+  const lines = readFileSync(path.join(d, readdirSync(d)[0]!), 'utf8').trim().split('\n'); assert.equal(lines.length, 2); assert.match(lines[0]!, /^\d{4}-\S+Z 插件启动：1\.2\.3 \*\*\*$/); assert.match(lines[1]!, /后来的$/)
+})
 test('日志：密钥、令牌、ID 都打码；过期的清掉；写不进去会出声一次', () => {
   const said: string[] = [], log = createLog((l) => said.push(l)), d = tmp(); writeFileSync(path.join(d, '2020-01-01.log'), ''); writeFileSync(path.join(d, 'keep.txt'), '')
   log.hideSecret('a"b/secret+x'); log.hideId('staff-12345'); log.open(d, 14); log.say(`k=a"b/secret+x j=${JSON.stringify('a"b/secret+x')} u=${encodeURIComponent('a"b/secret+x')} id=staff-12345\n第二行 {"accessToken":"zzz"}`)

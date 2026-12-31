@@ -8,6 +8,7 @@ import { explain, type Log } from '../log'
 import { writePrivate } from './files'
 import { CHANGES, find, type Ask, type Found } from './find'
 import { createPending, type Sort } from './pending'
+import { HELPER, NEAR, type Chat, type Letter } from '../same'
 /** 所有账号的都在这下面。放在 dws 自己的文件夹旁边，它登录、退出、升级都不会动这里。 */
 export const inboxRoot = (): string => path.join(process.env.DWS_CONFIG_DIR || path.join(userHome(), '.dws'), 'orca-dingtalk')
 const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
@@ -17,7 +18,7 @@ export const inboxDir = (corpId: string, userId: string): string => path.join(in
 const DB = 'inbox.db', VERSION = 1, DAY = 86400000
 /** 原样留着、出错时核对用的，只留这么多天。 */
 const RAW_DAYS = 30
-/** 对象各一张表。at 是钉钉说的时间，新的盖旧的；detail 是另外查到的详情。raw 是收到的每一条的留痕；chores 是还要再查一次的；missed 是一条消息里没取下来的附件有几个，drive 是其中的钉盘文件；pending 是还没交给 bot 的，交到了就删。 */
+/** 对象各一张表。at 是钉钉说的时间，新的盖旧的；detail 是另外查到的详情。raw 是收到的每一条的留痕；chores 是还要再查一次的；missed 是一条消息里没取下来的附件有几个，drive 是其中的钉盘文件；pending 是还没交给 bot 的，交到了就删；letters 是由这一家提醒的邮件，交了也留着，用来认「邮箱助手」说的是不是同一封。 */
 const TABLES = `
 CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY, at INTEGER NOT NULL, name TEXT);
 CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, at INTEGER NOT NULL, title TEXT, single INTEGER);
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY, at INTEGER NOT NULL, ti
 CREATE TABLE IF NOT EXISTS raw(id TEXT PRIMARY KEY, at INTEGER NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS chores(kind TEXT NOT NULL, id TEXT NOT NULL, arg TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL, PRIMARY KEY(kind, id));
 CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY, kind TEXT NOT NULL, object TEXT NOT NULL, conversation_id TEXT NOT NULL, came INTEGER NOT NULL, late INTEGER NOT NULL, note TEXT NOT NULL, taken INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS letters(id TEXT PRIMARY KEY, at INTEGER NOT NULL, titled INTEGER NOT NULL DEFAULT 0, chat TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);`
 const AGED = ['people', 'conversations', 'messages', 'attachments', 'missed', 'mails', 'schedules', 'approvals', 'todos', 'meetings'] as const
 /** 消息里写着能下载的编号，dws 会照着去取。 */
@@ -122,7 +124,7 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     else if (/^user_oa/.test(type)) put('approvals', object, at, { title: str(r.title), status: str(r.status), result: str(r.result), process_code: str(r.process_code), created: num(r.create_time) || null, finished: num(r.finish_time) || null })
     else if (/^user_todo/.test(type)) put('todos', object, at, { subject: str(r.subject), description: str(r.description), status: r.status_stage === undefined || r.status_stage === null ? null : num(r.status_stage), due: num(r.plan_finish_date) || null, creator_id: str(r.creator_id), executor_ids: Array.isArray(r.executor_ids) ? JSON.stringify(r.executor_ids) : null, deleted: type.endsWith('_delete') ? 1 : null })
     else put('meetings', object, at, { title: str(r.title), room_code: str(r.room_code), status: str(r.status), inviter: str(r.inviter_nick_name), invited: num(r.invite_time) || null, started: num(r.started_time) || null, ended: num(r.end_time) || null })
-    if (judge && !im) { const k = sortOf(type), w = k && already?.(`${type}:${object}:${hash(JSON.stringify([r.change_type, r.status, r.result, r.status_stage, r.subject, r.description, r.plan_finish_date]))}`, k === 'mail' ? 0 : at) /* 一封信只来一次，两家送到的时间差多少都是它 */; if (w) log.say(`${NAMES[k]}：同一件事${w}已经提醒了，存下，不再提醒`); else if (k) pending.object(k, object) }
+    if (judge && !im) { const k = sortOf(type), w = k && already?.(`${type}:${object}:${hash(JSON.stringify([r.change_type, r.status, r.result, r.status_stage, r.subject, r.description, r.plan_finish_date]))}`, k === 'mail' ? 0 : at) /* 一封信只来一次，两家送到的时间差多少都是它 */; if (w) log.say(`${NAMES[k]}：同一件事${w}已经提醒了，存下，不再提醒`); else if (k) { pending.object(k, object); if (k === 'mail') run('INSERT OR IGNORE INTO letters(id,at) VALUES(?,?)', object, at) } }
     return true
   }
   const whole = <T>(job: () => T): T => { db.exec('BEGIN'); try { const r = job(); db.exec('COMMIT'); return r } catch (e) { db.exec('ROLLBACK'); throw e } }
@@ -170,7 +172,13 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     /** 给 bot 查。 */
     find: (q: Ask): Found => find(db, dir, q),
     /** 返回里面有没有标题。 */
-    detail(c: Chore, x: unknown): boolean { const [t, col, names] = c.kind === 'mail' ? ['mails', 'subject', ['subject']] as const : ['schedules', 'title', ['summary', 'title', 'subject']] as const, title = dig(x, [...names]); run(`UPDATE ${t} SET detail=?, ${col}=coalesce(nullif(?,''),${col}) WHERE id=?`, JSON.stringify(clean(x)), title, c.id); return !!title },
+    detail(c: Chore, x: unknown): boolean { const [t, col, names] = c.kind === 'mail' ? ['mails', 'subject', ['subject']] as const : ['schedules', 'title', ['summary', 'title', 'subject']] as const, title = dig(x, [...names]); run(`UPDATE ${t} SET detail=?, ${col}=coalesce(nullif(?,''),${col}) WHERE id=?`, JSON.stringify(clean(x)), title, c.id); if (title && c.kind === 'mail') run('UPDATE letters SET titled=? WHERE id=? AND titled=0', Date.now(), c.id); return !!title },
+    /** 「邮箱助手」发来的这一条；不是它发的就是空的。 */
+    helper(messageId: string): Omit<Chat, 'came'> | null { const m = db.prepare('SELECT id, at, text FROM messages WHERE id=? AND trim(sender)=?').get(messageId, HELPER) as Rec | undefined; return m ? { id: str(m.id), at: num(m.at), text: str(m.text) } : null },
+    /** 这个时间前后，由这一家提醒的邮件。 */
+    letters: (at: number): Letter[] => (db.prepare("SELECT l.id, m.at, coalesce(m.subject,'') subject, l.titled, l.chat, (SELECT tries FROM chores c WHERE c.kind='mail' AND c.id=l.id) tries FROM letters l JOIN mails m ON m.id=l.id WHERE abs(m.at-?)<=?").all(at, NEAR) as Rec[]).map((r) => ({ ...r }) as Letter),
+    /** 这封信抵掉了一条私聊，不能再抵别的。 */
+    claim(mail: string, chat: string): void { run('UPDATE letters SET chat=? WHERE id=?', chat, mail) },
     /** 收下一个下载好的附件，挪到这条消息自己的文件夹里。太大的不留，只记名字和大小。 */
     keep(messageId: string, from: string, max: number): 'kept' | 'big' {
       const name = path.basename(from), size = statSync(from).size, big = size > max, to = path.join(folder(messageId), name); if (!big) { mkdirSync(folder(messageId), { recursive: true, mode: 0o700 }); chmodSync(from, 0o600); renameSync(from, to) }
@@ -187,7 +195,7 @@ export async function openInbox(dir: string, whose: { name: string; org: string 
     /** 清掉过期的。 */
     trim(days: number): void {
       const until = Date.now() - days * DAY, old = db.prepare('SELECT DISTINCT message_id FROM attachments WHERE at<?').all(until) as { message_id: string }[]; for (const x of old) rmSync(folder(x.message_id), { recursive: true, force: true })
-      const n = whole(() => AGED.reduce((s, t) => s + run(`DELETE FROM ${t} WHERE at<?`, until), 0) + run('DELETE FROM raw WHERE at<?', Date.now() - Math.min(RAW_DAYS, days) * DAY)); if (n) log.say(`清掉过期的个人事件 ${n} 条，附件 ${old.length} 份`)
+      const n = whole(() => AGED.reduce((s, t) => s + run(`DELETE FROM ${t} WHERE at<?`, until), 0) + run('DELETE FROM raw WHERE at<?', Date.now() - Math.min(RAW_DAYS, days) * DAY)); run('DELETE FROM letters WHERE at<?', until); if (n) log.say(`清掉过期的个人事件 ${n} 条，附件 ${old.length} 份`)
     },
     count: (table: string, where = '1=1'): number => num((db.prepare(`SELECT count(*) n FROM ${table} WHERE ${where}`).get() as Rec).n), all: (sql: string): Rec[] => db.prepare(sql).all() as Rec[],
     close(): void { try { db.close() } catch (e) { log.say(`个人事件的数据库没关好：${explain(e)}`) } }

@@ -1,5 +1,5 @@
 // 本机网页长什么样：给它现在的情况，返回网页代码。不碰页面，也不联网。
-import { ago, EVENTS, forColleague, html, ICONS, lasted, leaveAsk, modeOf, MODES, quietTip, several, stopped, when } from './common.js'
+import { ago, EVENTS, forColleague, html, ICONS, lasted, leaveAsk, modeOf, MODES, quietTip, several, stopped, versionOf, when } from './common.js'
 /** @import { BotRow, Company, Connection, FieldView, State } from '../protocol' */
 /** 只在这个标签页里有用的：在哪一页、选了哪个连接、想放宽到哪、勾了没有……
  * sure 是在问要不要开全自动，ack 是勾了没有，pick 是下拉框里选的 bot。of 是在看、在问哪一家公司。
@@ -18,11 +18,11 @@ export function page(s, fields, ui, now = Date.now()) {
   const nav = (/** @type {string} */ id, /** @type {string} */ label, /** @type {unknown} */ icon, /** @type {unknown} */ badge = '', kind = '') => html`<button class="nav-item ${ui.tab === id && 'active'}" data-act="tab" data-id="${id}">${icon}<span>${label}</span>${badge ? html`<span class="nav-badge tabular ${kind}">${badge}</span>` : ''}</button>`
   return html`
     <aside class="rail" aria-label="设置导航">
-      <div class="brand-lockup"><div class="brand-mark">${ICONS.brand}</div><div class="brand-text"><span class="brand-name">钉钉设置</span><span class="brand-sub"><span class="dot dot-ok"></span>本机运行中</span></div></div>
+      <div class="brand-lockup"><div class="brand-mark">${ICONS.brand}</div><div class="brand-text"><span class="brand-line"><span class="brand-name">钉钉设置</span>${versionOf(s.version)}</span><span class="brand-sub"><span class="dot dot-ok"></span>本机运行中</span></div></div>
       <nav class="nav-list">${nav('connections', '机器人连接', ICONS.bot, linked)}${nav('events', '个人事件', ICONS.bell, mark, kind)}${nav('preferences', '其他设置', ICONS.webSliders)}${nav('issues', '最近问题', ICONS.webAlert, open, 'warn')}${nav('account', '账号与数据', ICONS.user, several(s) ? `${s.companies.length} 家` : '', s.companies.some((c) => c.expired) ? 'danger' : '')}</nav>
       <div class="rail-footer"><div class="rail-user">${face(s)}<div class="rail-user-info"><span class="rail-user-name">${s.login.who?.name ?? '钉钉登录'}</span><span class="rail-user-org">${s.login.who ? several(s) ? `已登 ${s.companies.length} 家 · 默认 ${s.login.who.org}` : s.login.who.org : s.login.checked ? NONE : ''}</span></div></div></div>
     </aside>
-    <main class="workspace"><div data-key="${ui.tab}">${ui.tab === 'events' ? events(s, ui, now) : ui.tab === 'preferences' ? preferences(s, fields, ui) : ui.tab === 'issues' ? problems(s, ui, now) : ui.tab === 'account' ? account(s, ui) : connections(s, ui, now)}</div>${s.version && html`<footer class="page-version" data-key="version">版本 ${s.version}</footer>`}</main>`
+    <main class="workspace"><div data-key="${ui.tab}">${ui.tab === 'events' ? events(s, ui, now) : ui.tab === 'preferences' ? preferences(s, fields, ui) : ui.tab === 'issues' ? problems(s, ui, now) : ui.tab === 'account' ? account(s, ui) : connections(s, ui, now)}</div></main>`
 }
 /** @param {string} title @param {string} sub @param {unknown} right */
 const head = (title, sub, right = '') => html`<header class="page-head"><div><h1 class="page-title">${title}</h1>${sub && html`<p class="page-sub">${sub}</p>`}</div>${right}</header>`

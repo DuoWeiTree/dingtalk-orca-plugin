@@ -12,6 +12,7 @@ import { chatGone, createDesk, isPaused } from './orca/desk'
 import { newsBody, newsSubject, placeOf, type Group, type How } from './orca/news'
 import { type Inbox, type Sender } from './store/inbox'
 import type { Wait } from './store/pending'
+import { patience, type Chat } from './same'
 const MINUTE = 60000, HOUR = 60 * MINUTE
 /** 一直在说也最多等这么久；bot 还在忙上一封时，最多等它这么久。 */
 const LONGEST = MINUTE, BUSY = 5 * MINUTE
@@ -19,6 +20,8 @@ const LONGEST = MINUTE, BUSY = 5 * MINUTE
 const MUTE = 15 * MINUTE, GONE = 2 * MINUTE
 /** Orca 刚打开时，标签页可能还没恢复好：这么久以内不急着说它不在了。 */
 const SETTLE = 30000, BACKOFF = [1, 5, 30]
+/** 刚开始的这么久以内，不急着说「邮箱助手」的那条对不上：别家可能还没打开。 */
+const EARLY = 10000
 /** 断开期间来的，这么久以内的还照样回；再早的只提醒主人。 */
 const FRESH = 2 * HOUR
 /** 晚几分钟就没用了的：私聊、@ 我的、审批、会议，和要马上告诉主人的话。 */
@@ -50,9 +53,11 @@ export function createPilot(o: {
   gone: () => void
   /** 登录着几家时，这是哪一家，和 bot 用 dws 时要写的「公司:人」；只有一家就是空的。 */
   org: () => string; profile: () => string
+  /** 「邮箱助手」的这条私聊，几家收到的邮件里有没有同一封。有就算抵掉了，says 是和哪一封；没有就写为什么。 */
+  letter: (c: Chat) => { hit: boolean; says: string }
 }) {
   const log: Log = { ...o.log, say: (s) => o.log.say(`${mode === 'auto' ? '全自动' : '副驾驶'}：${s}`) }, began = Date.now()
-  let mode: Working = 'copilot', box: Inbox | null = null, id = '', name = '', timer: NodeJS.Timeout | undefined, poll: NodeJS.Timeout | undefined, flights: Flight[] = [], fails = 0, retry = 0, missing = 0, why = '', working: Promise<void> = Promise.resolve(), busy = false, held = false, muted = false, waitedBot = ''
+  let mode: Working = 'copilot', box: Inbox | null = null, id = '', name = '', timer: NodeJS.Timeout | undefined, poll: NodeJS.Timeout | undefined, flights: Flight[] = [], fails = 0, retry = 0, missing = 0, why = '', working: Promise<void> = Promise.resolve(), busy = false, held = false, muted = false, waitedBot = '', woke = 0
   let gave: number[] = [], said: { text: string; at: number }[] = []; const took = new Set<string>()
   const desk = createDesk({ log, cli: () => o.options().orcaCli, bot: () => ({ id, name: o.bot(id)?.name ?? name }) })
   /** 全自动里要让主人知道的一句：排进共用的那个聊天。 */
@@ -78,10 +83,20 @@ export function createPilot(o: {
   const arm = (ms: number): void => { clearTimeout(timer); if (box && !held && Number.isFinite(ms)) { timer = setTimeout(() => wake(), Math.min(Math.max(20, ms), HOUR)); timer.unref?.() } }
   /** 看一眼有没有该交的。一次只做一件。 */
   function wake(): void { if (busy || !box || held) return; busy = true; working = step().catch((e: unknown) => { log.say(`出错了，1 分钟后再来：${explain(e)}`); arm(MINUTE) }).finally(() => { busy = false }) }
+  /** 「邮箱助手」的私聊先等一等，看有没有同一封邮件：有就不交，等满了还没有就照常交。别的都不动。passed 是等满了的。 */
+  const passed = new Set<string>()
+  function sift(b: Inbox, ws: Wait[], now: number): { all: Wait[]; until: number } {
+    let until = Infinity; const all = ws.filter((w) => {
+      if (w.kind !== 'dm' || passed.has(w.id)) return true; const c = b.helper(w.object); if (!c) return true
+      const { hit, says } = o.letter({ ...c, came: w.came }); if (hit) { b.pending.skip(w.id); log.say(`邮箱助手的一条私聊和${says}，只存下，不提醒`); return false }
+      const end = Math.max(w.came + patience(), woke + Math.min(EARLY, patience())); if (now < end) { until = Math.min(until, end); return false }
+      passed.add(w.id); log.say(`邮箱助手的一条私聊等了 ${span(now - w.came)}，没有对上邮件，照常提醒：${says}`); return true
+    }); return { all, until }
+  }
   const wrong = (s: string): void => { if (why !== s) { why = s; o.changed() } }
   async function step(): Promise<void> {
-    const b = box!, x = o.options(), now = Date.now(), all = b.pending.all(); if (!all.length) return
-    const { go, next } = due(all, now, x.urgentSeconds * 1000, x.slowMinutes * MINUTE); if (!go.length) return arm(next - now)
+    const b = box!, x = o.options(), now = Date.now(), { all, until } = sift(b, b.pending.all(), now); if (!all.length) return arm(until - now)
+    const d = due(all, now, x.urgentSeconds * 1000, x.slowMinutes * MINUTE), go = d.go, next = Math.min(d.next, until); if (!go.length) return arm(next - now)
     const bot = o.bot(id), stay = (s: string, ms: number): void => { if (waitedBot !== s) { waitedBot = s; log.say(`${s}，先攒着，现在有 ${all.length} 件`) } arm(ms) }
     if (bot === null) { missing ||= now; if (now - missing > GONE) { log.say('选的 bot 已经不在了，停止监听'); o.gone(); return } return stay('选的 bot 不在列表里', MINUTE / 2) } missing = 0
     if (bot?.paused) return stay('bot 暂停着', MINUTE / 2)
@@ -155,7 +170,7 @@ export function createPilot(o: {
   return {
     /** 开始给这个 bot 交。上次没交完的接着交。 */
     start(b: Inbox, bot: { id: string; name: string }, me: string, how: Working): void {
-      mode = how; muted = false; box = b; ({ id, name } = bot); held = false; fails = retry = missing = 0; why = waitedBot = ''; b.set('name', me); b.pending.back(); b.judge(judge)
+      mode = how; muted = false; box = b; ({ id, name } = bot); held = false; woke = Date.now(); passed.clear(); fails = retry = missing = 0; why = waitedBot = ''; b.set('name', me); b.pending.back(); b.judge(judge)
       try { flights = JSON.parse(b.get('flights') || '[]') as Flight[] } catch (e) { flights = []; log.say(`上次交到哪读不出来：${explain(e)}`) }
       const n = b.pending.all().length; log.say(`开始，交给「${name}」${n ? `，上次还有 ${n} 件没交` : ''}${flights.length ? `，有 ${flights.length} 封还在等它看完` : ''}`); if (mode === 'auto') replies.start(b); listen(); wake()
     },

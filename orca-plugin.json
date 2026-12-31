@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "dingtalk",
   "name": "钉钉",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "把钉钉机器人收到的消息交给 Orca bot，再把回答发回钉钉。",
   "license": "MIT",
   "repository": "https://github.com/DuoWeiTree/dingtalk-orca-plugin",

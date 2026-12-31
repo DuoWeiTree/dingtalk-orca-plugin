@@ -97,6 +97,8 @@ export function modeOf(s, picked = '') {
 }
 /** 登录着几家时才一家一行；只有一家时，和从前一样。 @param {State} s */
 export const several = (s) => s.companies.length > 1
+/** 版本号，紧跟在插件名后面。没读到就写「v?」，不写猜的。 @param {string} v */
+export const versionOf = (v) => html`<span class="plugin-version tabular">v${v || '?'}</span>`
 /** 退出一家之前问的那一句。 @param {State} s @param {string} key */
 export const leaveAsk = (s, key) => { const c = s.companies.find((x) => x.key === key); return c && several(s) ? `退出「${c.org}」？本机 bot 将用不了这家公司的钉钉，${s.companies.filter((x) => x.key !== key).map((x) => x.org).join('、')}不受影响。` : '退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。' }
 /** 整台电脑是全自动，这一家还只提醒时，停在「只提醒」上看到的。 @param {import('../protocol').Company} c */

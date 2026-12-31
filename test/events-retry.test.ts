@@ -62,8 +62,15 @@ test('断着的时候网络不通，或者钉钉没回答：不去重开；网�
   } finally { netDown(false); FASTER(0) }
 })
 test('重开时监听退得慢：等它自己退订完，不强行结束', async () => {
-  FASTER(60); try { const b = await pc(); await b.open('todo'); b.dws.set({ badBus: 1, slowExit: 3500 }); b.dws.feed({ say: 'reconnecting' }); await until('重开了', () => /换成了新的后台/.test(b.logs()), 15000); assert.ok(!/关不掉/.test(b.logs())) } finally { FASTER(0) }
+  FASTER(1000); try { const b = await pc(); await b.open('todo'); b.dws.set({ badBus: 1, slowExit: 3500 }); b.dws.feed({ say: 'reconnecting' }); await until('重开了', () => /换成了新的后台/.test(b.logs()), 15000); assert.ok(!/关不掉/.test(b.logs())) } finally { FASTER(0) }
 })
 test('重开时监听一分钟还没退完，这时主人切回了默认：等它退完也不再开，不去停后台', async () => {
-  FASTER(60); try { const b = await pc(); await b.open('todo'); b.dws.set({ badBus: 1, slowExit: 2500 }); b.dws.feed({ say: 'reconnecting' }); await until('在等', () => /监听还没退完，不强行结束，等它退完再开/.test(b.logs()), 15000); const n = b.dws.creates(TODO); await b.mode('off'); await until('不开了', () => /已经不用重开了/.test(b.logs()), 15000); await quiet(300); assert.equal(b.dws.creates(TODO), n); assert.equal(b.dws.did('event stop').length, 0); assert.ok(!/关不掉/.test(b.logs())) } finally { FASTER(0) }
+  FASTER(600); try { const b = await pc(); await b.open('todo'); b.dws.set({ badBus: 1, slowExit: 2500 }); b.dws.feed({ say: 'reconnecting' }); await until('在等', () => /监听还没退完，不强行结束，等它退完再开/.test(b.logs()), 15000); const n = b.dws.creates(TODO); await b.mode('off'); await until('不开了', () => /已经不用重开了/.test(b.logs()), 15000); await quiet(300); assert.equal(b.dws.creates(TODO), n); assert.equal(b.dws.did('event stop').length, 0); assert.ok(!/关不掉/.test(b.logs())) } finally { FASTER(0) }
+})
+test('重开时监听满 5 分钟还没退完：照平常的关法关掉，再接着重开；日志写明等了多久、怎么关的', async () => {
+  for (const [obeys, how] of [[true, /监听关掉了，一共等了 .*：请它退才退的（SIGTERM）/], [false, /监听关掉了，一共等了 .*：强行结束的（SIGKILL）/]] as const) {
+    FASTER(100); try { const b = await pc(); await b.open('todo'); const n = b.dws.creates(TODO); b.dws.set({ badBus: 1, slowExit: 60000, obeys }); b.dws.feed({ say: 'reconnecting' }); await until('关掉了', () => how.test(b.logs()), 15000); b.dws.set({ slowExit: 0 })
+      await until('重开了', () => /换成了新的后台/.test(b.logs()), 15000); await b.is('todo', 'on'); assert.equal(b.dws.creates(TODO), n + 1); const t = b.logs(), at = (re: RegExp): number => { const i = t.search(re); assert.ok(i >= 0, String(re)); return i }
+      assert.ok(at(/监听还没退完，不强行结束，等它退完再开，最多等/) < at(/监听还没退完，不再等，照平常的关法关掉/) && at(/不再等，照平常的关法关掉/) < at(how)); assert.equal(/关不掉，强行结束/.test(t), !obeys); await b.close() } finally { FASTER(0) }
+  }
 })

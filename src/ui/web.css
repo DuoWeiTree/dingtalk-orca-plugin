@@ -61,6 +61,7 @@ a { color: inherit; text-decoration: none; }
   min-width: 0;
 }
 
+.brand-line { display: flex; align-items: baseline; gap: 6px; }
 .brand-name {
   font-size: 14.5px;
   font-weight: 600;
@@ -185,7 +186,6 @@ a { color: inherit; text-decoration: none; }
   max-width: 960px;
   width: 100%;
 }
-.page-version { margin-top: 28px; font-size: 11px; color: var(--text-muted); }
 
 .page-head {
   display: flex;

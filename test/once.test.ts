@@ -6,7 +6,7 @@ import path from 'node:path'
 import { quiet, until } from './box'
 import { ME, TWO, type Plan } from './dws'
 import { dirOf, FAST, pc, say, test } from './events-box'
-import { answer } from './help'
+import { answer, tmp } from './help'
 type Pc = Awaited<ReturnType<typeof pc>>
 const HOUR = 3600000
 const on = (b: Pc, org: string) => until(`${org} 在收`, async () => (await b.state()).companies.find((x) => x.org === org)?.state === 'on')
@@ -43,4 +43,9 @@ test('主人自己发的，两家都存着，都不交给 bot', async () => {
 })
 test('版本号从 orca-plugin.json 里读，界面拿到的、启动日志里写的都是它', async () => {
   const v = (JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { version: string }).version, b = await pc(); assert.equal((await b.state()).version, v); assert.ok(b.logs().includes(`插件启动：${v}，`))
+})
+test('版本号读不到：是空的，不写猜的；日志写明读的哪个文件、为什么', async () => {
+  const { readVersion } = await import('../src/manifest'), d = tmp(), f = path.join(d, 'orca-plugin.json'), said: string[] = [], read = (): string => { said.length = 0; return readVersion(f, { say: (s: string) => { said.push(s) } }) }
+  assert.equal(read(), ''); assert.match(said.join(), /版本号没读到.*orca-plugin\.json：.*ENOENT/); for (const [text, why] of [['{坏的', /JSON/], ['{}', /里面没有 version/], ['{"version":7}', /version 不是一段字/], ['{"version":" "}', /version 不是一段字/], ['null', /里面没有 version/]] as const) { writeFileSync(f, text); assert.equal(read(), '', text); assert.equal(said.length, 1); assert.ok(said[0]!.includes(f)); assert.match(said[0]!, why) }
+  writeFileSync(f, '{"version":"1.2.3"}'); assert.equal(read(), '1.2.3'); assert.deepEqual(said, [])
 })

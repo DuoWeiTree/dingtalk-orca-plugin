@@ -7,7 +7,7 @@ import { DEFAULTS, FIELDS } from '../src/fields'
 import type { Issue } from '../src/issues'
 import type { BotRow, Company, Connection, EventRow, Scan, State, Traffic } from '../src/protocol'
 import { qrPath } from '../src/qr'
-import { panel } from '../src/ui/panel-view.js'
+import { bare, panel } from '../src/ui/panel-view.js'
 import { page, wipeAsk } from '../src/ui/web-view.js'
 import { SCAN_URL } from './help'
 const NOW = Date.now(), H = (o: Partial<Health> = {}): Health => ({ tone: 'success', word: '已连接', detail: '收发正常', how: '', act: '', ...o }), LOST = H({ tone: 'danger', word: '需重连', detail: '钉钉里的机器人已被删除或重置', act: 'reconnect' })
@@ -27,7 +27,7 @@ const off = (t: string, act: string) => new RegExp(`<button[^>]*data-act="${act}
 
 test('二维码：四周留白，画的点都在里面', () => { const q = qrPath(SCAN_URL + 'x'.repeat(200)), at = [...q.path.matchAll(/M(\d+)[ ,](\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]); assert.ok(at.length > 100); assert.ok(at.flat().every((n) => n >= 2 && n < q.size - 2)) })
 test('面板列表：连着的能复制、能设置、能断开；没连的一个「连接」；没有专业词，不提工具；个人事件写开着几个', () => {
-  const t = P(); has(t, '小甲助手', '复制给同事', 'data-text="robot-id-full"', '设置', '断开', '小乙', '>连接</button>', '这里只显示这台电脑上的 bot', '钉钉登录', '个人事件 · 默认', 'aria-expanded="false"', '更多设置'); assert.ok(!JARGON.test(t)); assert.ok(!off(t, 'connect')); not(t, '确认断开', '刚发现')
+  const t = P(); has(t, '小甲助手', '复制给同事', 'data-text="robot-id-full"', '设置', '断开', '小乙', '>连接</button>', '这里只显示这台电脑上的 bot', '还没有登录', '个人事件 · 默认', 'aria-expanded="false"', '更多设置'); assert.ok(!JARGON.test(t)); assert.ok(!off(t, 'connect')); not(t, '确认断开', '刚发现')
   has(P({}, { asking: 'x1' }), '确认断开', '取消', 'data-tip="不会删钉钉里的机器人"'); not(t, '不会删'); const note = '换了机器人，名单已清空', done = SCAN({ botId: 'b1', status: 'SUCCESS', qr: null, note }); has(P({ scan: done }), note, '知道了'); not(P({ scan: { ...done, note: '' } }), '知道了'); has(P({ scan: done, view: { at: 'connect', botId: 'b1' } }), note, '已连上钉钉'); has(P({ rows: [R({ foundAt: NOW - 5000 })] }), '刚发现'); not(P({ rows: [R({ foundAt: NOW - 61000 })] }), '刚发现'); not(P({ rows: [R({ connection: C({ named: false }) })] }), '复制给同事')
   has(P({ rows: [] }), '还没有 bot'); has(P({ rows: [], checkedAt: 0 }), 'spinner'); assert.ok(off(P({ canKeep: false }), 'connect')); assert.ok(off(P({ checkedAt: 0 }), 'connect'))
 })
@@ -51,16 +51,16 @@ test('面板：登录的每一步都有话说，都回得去；没开通时有�
   has(P({ view: { at: 'login' }, login: { checked: true, who: WHO, all: [], step: { n: 1, web: false, link: '', status: 'SUCCESS', qr: null, expiresAt: 0, admin: '', message: '' } } }), '小测', '假公司', '进入面板')
 })
 test('登录着的是谁：面板和网页都写；菜单里能换账号、能退出，退出要再点一次；没登录写还没有', () => {
-  const l = { checked: true, who: WHO, all: [], step: null }, t = P({ login: l }); has(t, '小测', '假公司', '本机共用'); not(t, 'login-out'); has(P({ login: l }, { menu: 'open' }), '登录另一家公司', '退出登录'); not(P({ login: l }, { menu: 'open' }), 'login-out'); has(P({ login: l }, { menu: 'ask' }), '退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。', 'login-out'); has(P(), '钉钉登录', '还没有', '扫码登录钉钉'); not(P({ login: { checked: false, who: null, all: [], step: null } }), '扫码登录钉钉')
+  const l = { checked: true, who: WHO, all: [], step: null }, t = P({ login: l }); has(t, '小测', '假公司'); not(t, 'login-out', '本机共用'); has(P({ login: l }, { menu: 'open' }), '登录另一家公司', '退出登录'); not(P({ login: l }, { menu: 'open' }), 'login-out'); has(P({ login: l }, { menu: 'ask' }), '退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。', 'login-out'); has(P(), '还没有登录', '扫码登录钉钉'); not(P({ login: { checked: false, who: null, all: [], step: null } }), '扫码登录钉钉')
   const w = W({ login: l }, { tab: 'account' }); has(w, '小测', '假公司', '本机 bot 共用', '登录另一家公司', '退出登录'); not(w, 'login-out', ' style='); has(W({ login: l }, { tab: 'account', leaving: true }), 'login-out', '确认退出', '退出后，本机所有 bot 都用不了你的钉钉，直到重新登录。'); const evil = { ...l, who: { name: '<img src=x>', org: '"><script>' } }; for (const h of [P({ login: evil }), W({ login: evil }, { tab: 'account' }), G('DENIED', { admin: '"><script>' }), G('ERROR', { message: '<script>' }), G('DENIED', { message: '<script>' })]) not(h, '<img src=x', '<script>')
 })
 const K = (key: string, org: string, o: Partial<Company> = {}): Company => ({ key, org, name: '小测', current: false, expired: false, until: 0, watch: true, quiet: false, state: 'on', why: '', act: '', events: NOTHING.map((e) => ({ ...e, on: true, status: 'on' })), ...o }), ONE = K('c1:u1', '甲公司', { current: true }), L2 = { checked: true, who: WHO, all: [{ key: 'c1:u1' }, { key: 'c2:u2' }] as never, step: null }
 const M2 = (o: Partial<Company> = {}, x: Partial<State> = {}): Partial<State> => ({ login: L2, mode: 'copilot', modeBot: { id: 'b1', name: '小甲' }, companies: [ONE, K('c2:u2', '乙公司', o)], ...x })
 test('只登录一家：面板、网页和从前一样，没有一家一行，也没有按公司的开关', () => {
-  const s: Partial<State> = { login: { ...L2, all: [] }, companies: [ONE], mode: 'copilot', modeBot: { id: 'b1', name: '小甲' } }; for (const t of [P(s), P(s, { menu: 'open' }), W(s, { tab: 'events' }), W(s, { tab: 'account' })]) not(t, 'org-', 'default-tag', '只退出这家', '接收提醒的公司', '1 家', '设为默认', '几家公司'); has(P(s), 'account-bar', '本机共用')
+  const s: Partial<State> = { login: { ...L2, all: [] }, companies: [ONE], mode: 'copilot', modeBot: { id: 'b1', name: '小甲' } }; for (const t of [P(s), P(s, { menu: 'open' }), W(s, { tab: 'events' }), W(s, { tab: 'account' })]) not(t, 'org-', 'default-tag', '只退出这家', '接收提醒的公司', '1 家', '设为默认', '几家公司'); has(P(s), 'account-bar')
 })
 test('登录着几家：面板一家一行，写着哪家是默认；菜单只开在点的那一家上，默认那家没有「设为默认」；退出要再点一次，说清别家不受影响', () => {
-  const t = P(M2()); has(t, '钉钉账号', '>2</span>', '加一家', '甲公司', '乙公司', '>默认</span>', 'AI 没说是哪家公司时，默认用这家'); not(t, 'account-bar', '设为默认', '登录过期', '提醒停了', '只提醒')
+  const t = P(M2()); has(t, '>2 个账号</span>', '加一家', '甲公司', '乙公司', '>默认</span>', 'AI 没说是哪家公司时，默认用这家'); not(t, 'account-bar', '设为默认', '登录过期', '提醒停了', '只提醒')
   const m = P(M2(), { menu: 'open', of: 'c2:u2' }); has(m, '小测 · 乙公司', 'data-act="prefer" data-id="c2:u2"', '只退出这家'); not(m, 'login-out', '小测 · 甲公司'); not(P(M2(), { menu: 'open', of: 'c1:u1' }), '设为默认'); has(P(M2(), { menu: 'ask', of: 'c2:u2' }), '退出「乙公司」？本机 bot 将用不了这家公司的钉钉，甲公司不受影响。', 'data-act="login-out" data-id="c2:u2"')
 })
 test('一家出问题只动它那一行：按钮跟着原因走，登录没了是重新登录，监听起不来是重试并写原因；只提醒的看得出', () => {
@@ -130,7 +130,13 @@ test('状态栏：只报最要紧的一种，都在 16 个字以内；颜色的�
   assert.deepEqual(O({ in: false }), ['neutral', '钉钉：未登录']); assert.deepEqual(O({}), ['neutral', '钉钉：已登录']); assert.deepEqual(O({}, [h(), h()]), ['neutral', '钉钉：连着 2 个']); assert.deepEqual(O({ mode: 'copilot' }, [h(), h()]), ['neutral', '钉钉：副驾驶 · 连着 2 个']); assert.deepEqual(O({ mode: 'copilot', failed: 4 }), ['danger', '钉钉：副驾驶·4项失败']); assert.deepEqual(O({ mode: 'auto' }, [h()]), ['warning', '钉钉：全自动（客服小助手…）'])
   assert.deepEqual(O({ halt: halt('choose', 'copilot') }), ['warning', '钉钉：待选 bot']); assert.deepEqual(O({ halt: halt('gone', 'copilot') }), ['danger', '钉钉：个人事件已暂停']); assert.deepEqual(O({ mode: 'auto', halt: halt('paused', 'auto') }, [h('danger')]), ['danger', '钉钉：全自动已暂停']); assert.deepEqual(O({ mode: 'auto', dead: true, failed: 8 }), ['danger', '钉钉：全自动已暂停']); assert.deepEqual(O({ mode: 'auto' }, [h('danger')]), ['danger', '钉钉：1 处要处理']); assert.deepEqual(O({}, [h('warning')]), ['warning', '钉钉：有 1 处要看看']); assert.match(overall([], [h('warning')], p({ mode: 'auto' })).tip, /代你处理消息.*小甲：重连中/)
 })
-test('看得出是哪一版：面板「…」菜单最下面和设置网页的页脚都写着；没读到就不写', () => {
-  const l = { checked: true, who: WHO, all: [], step: null }; for (const menu of ['open', 'ask']) { const t = P({ login: l }, { menu }); has(t, '版本 9.8.7'); if (menu === 'open') assert.ok(t.indexOf('版本 9.8.7') > t.indexOf('退出登录')) } not(P({ login: l }), '版本'); not(P({ login: l, version: '' }, { menu: 'open' }), '版本')
-  const m = P(M2(), { menu: 'open', of: 'c2:u2' }); has(m, '版本 9.8.7'); assert.equal(m.split('版本 9.8.7').length, 2); for (const tab of ['connections', 'events', 'preferences', 'issues', 'account']) has(W({ login: l }, { tab }), '版本 9.8.7'); not(W({ version: '' }), '版本')
+const VERSION = (v: string): string => `<span class="plugin-version tabular">v${v}</span>`, NAMED = (v: string): string => `<span class="plugin-name">钉钉</span>${VERSION(v)}`, count = (t: string, w: string): number => t.split(w).length - 1
+test('看得出是哪一版：面板每一屏的顶上、网页每一页的页头都写着，只写一处，紧跟在插件名后面；没读到写「v?」', () => {
+  const l = { checked: true, who: WHO, all: [], step: null }, scan = (status: string): Partial<State> => ({ view: { at: 'connect', botId: 'b2' }, scan: SCAN({ status: status as never }) }), step = (status: string): Partial<State> => ({ view: { at: 'login' }, login: { ...l, step: { n: 1, web: false, link: '', status, qr: null, expiresAt: NOW, admin: '', message: '' } as never } })
+  const all: [string, Partial<State>, object?][] = [['没登录', {}], ['正在检查', { checking: true, checkedAt: 0, rows: [], login: { ...l, checked: false, who: null } }], ['登录一家', { login: l }], ['菜单开着', { login: l }, { menu: 'open' }], ['在问要不要退出', { login: l }, { menu: 'ask' }], ['登录两家', M2()], ['两家，菜单开着', M2(), { menu: 'open', of: 'c2:u2' }], ['登录过期', M2({ expired: true, state: 'stopped' })], ['连不上', { ...M2({ state: 'stopped', why: '连不上钉钉，会自动再试', act: 'retry' }), issues: [I()] }, { drawer: true }],
+    ...['ENV', 'WAITING', 'EXPIRED', 'OFFLINE', 'ERROR', 'DENIED', 'BROWSER', 'UNOPENED', 'APPLY', 'APPROVING', 'UNAPPROVED', 'SUCCESS'].map((x): [string, Partial<State>] => [`登录 ${x}`, step(x)]), ...['STARTING', 'WAITING', 'EXPIRED', 'SCANNED', 'CREATING', 'APPROVING', 'ERROR'].map((x): [string, Partial<State>] => [`连机器人 ${x}`, scan(x)])]
+  for (const [name, s, ui] of all) for (const v of ['9.8.7', '']) { const t = P({ ...s, version: v }, ui); assert.equal(count(t, NAMED(v || '?')), 1, name); assert.equal(count(t, 'plugin-version'), 1, name); not(t, '版本') }
+  for (const tab of ['connections', 'events', 'preferences', 'issues', 'account']) for (const s of [{}, { login: l }, M2()]) for (const v of ['9.8.7', '']) { const t = W({ ...s, version: v }, { tab }); has(t, `<span class="brand-name">钉钉设置</span>${VERSION(v || '?')}`); assert.equal(count(t, 'plugin-version'), 1); not(t, '版本') }
+  has(P(), '还没有登录'); has(P(M2()), '2 个账号'); not(P(M2()), '钉钉账号'); for (const [why, w] of [['', 'spinner'], ['后台没有启动', '插件后台没有回应']] as const) { has(String(bare('9.8.7', why)), NAMED('9.8.7'), w); has(String(bare('', why)), NAMED('?')) } has(String(bare('<img>', '<img>')), 'v&lt;img&gt;')
+  const css = readFileSync(new URL('../src/ui/theme.css', import.meta.url), 'utf8').match(/\.plugin-version \{[^}]*\}/)![0]; has(css, 'font-size: 11px', 'var(--text-muted)', 'white-space: nowrap', 'flex-shrink: 0')
 })

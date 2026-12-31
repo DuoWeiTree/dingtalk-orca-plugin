@@ -15,12 +15,12 @@ export type Ended = Miss & { why: string; server: string; net: boolean; login: b
 /** dws 会留一个后台程序管连接，没人收了还要等 5 分钟才退，它会一直占着从 Orca 带来的端口和文件，Orca 重开时就用不了。所以先把多余的都关掉，再换成 dws（还是同一个进程）。Windows 不会这样带过去。 */
 const SHELL = '/bin/bash', CLEAN = 'for f in /dev/fd/*; do n=${f##*/}; case $n in 0|1|2|*[!0-9]*) ;; *) eval "exec $n>&-";; esac; done; exec "$0" "$@"'
 const READY_MS = 40000, CLOSE_MS = 1000
-export type Listener = { /** patient：等它自己退订完再退，多久都等，不强行结束。 */ stop(why: string, patient?: boolean): Promise<void>; /** 它接在哪个后台上，是进程编号；还不知道就是 0。 */ bus(): number }
+export type Listener = { /** patient：等它自己退订完再退，不强行结束；等不下去了，再不带 patient 叫一次，就照平常的关法。返回它是怎么退的。 */ stop(why: string, patient?: boolean): Promise<string>; /** 它接在哪个后台上，是进程编号；还不知道就是 0。 */ bus(): number }
 export function listen(o: { cli: string; /** 真正做事的那个程序，直接开它能少一层外壳。没有就是 cli 自己。 */ one: string; args: string[]; log: Log; name: string; got(r: Rec): void; link(l: Link): void; ended(e: Ended): void }): Listener {
   const { log, name } = o, t0 = Date.now(), args = ['event', 'consume', ...o.args, '--flatten', '-f', 'ndjson'], tidy = process.platform !== 'win32' && existsSync(SHELL)
   if (!tidy && process.platform !== 'win32') log.say(`${name}：没有 ${SHELL}，关不掉从 Orca 带来的端口，直接开`)
   const run = command(o.one, args), child = whole(spawn(tidy ? SHELL : run.file, tidy ? ['-c', CLEAN, o.one, ...args] : run.args, { env: dwsEnv(o.cli), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: !tidy && run.shell }), run.shell)
-  let stopping = '', ready = false, bus = 0, downAt = 0, redials = 0, was = 0, now = '', rest = '', line = '', tail = '', bad: Error | undefined, count = 0, late = '', shut: () => void; const closed = new Promise<void>((r) => { shut = r })
+  let stopping = '', pushed = false, sent = '', ready = false, bus = 0, downAt = 0, redials = 0, was = 0, now = '', rest = '', line = '', tail = '', bad: Error | undefined, count = 0, late = '', shut: () => void; const closed = new Promise<void>((r) => { shut = r })
   const kill = (): void => { child.kill() }, slow = setTimeout(() => { if (ready) return; late = `${READY_MS / 1000} 秒还没准备好`; log.say(`${name}：${late}，停掉它`); kill() }, READY_MS)
   /** 「准备好」只说明订阅成了，连没连上要看它另外报的状态。 */
   const tell = (state: string): void => { const l: Link | '' = !ready ? '' : UP.has(state) ? 'up' : now ? 'down' : ''; if (!l || l === now || stopping) return; now = l; log.say(`${name}：${l === 'down' ? `断了，dws 在重连（${state}）` : downAt ? `又连上了，断了 ${span(Date.now() - downAt)}，dws 自己重连了 ${Math.max(1, redials - was)} 次（${state}）` : `连上了，${Date.now() - t0}ms，后台 ${bus || '没说'}`}`); if (l === 'down') downAt = Date.now(); else was = redials; o.link(l) }
@@ -41,5 +41,9 @@ export function listen(o: { cli: string; /** 真正做事的那个程序，直�
     log.say(`${name}：${stopping ? `关掉了（${stopping}）` : '自己退出了'}，${o.one} event consume，开了 ${ms}ms，收到 ${count} 条，${bad ? explain(bad) : `退出码 ${code}`}${signal ? `，信号 ${signal}` : ''}${code || late ? `，它说：${late || e.message}` : ''}`)
     if (!stopping) o.ended({ why: late || e.message, server: e.server, net: /_network$/.test(e.kind), login: /load access token|not logged in|未登录/i.test(e.message), ms, retryable: e.retryable, until: e.until, held: /_(cooldown|terminal_hold|in_flight)$/.test(e.kind) }) // 退出码 0 也可能是它的后台死了，不能当成正常结束
   })
-  return { bus: () => bus, async stop(why, patient) { if (!stopping) { stopping = why || '插件关的'; child.stdin.end(); if (patient) return closed; const t = setTimeout(kill, CLOSE_MS), hard = setTimeout(() => { log.say(`${name}：关不掉，强行结束`); child.kill('SIGKILL') }, CLOSE_MS * 3); await closed; clearTimeout(t); clearTimeout(hard) } else await closed } }
+  return { bus: () => bus, async stop(why, patient) {
+    if (!stopping) { stopping = why || '插件关的'; child.stdin.end() } else if (!patient && !pushed) stopping = `${stopping}；${why}`
+    if (!patient && !pushed) { pushed = true; const t = setTimeout(() => { sent = '请它退才退的（SIGTERM）'; kill() }, CLOSE_MS), hard = setTimeout(() => { sent = '强行结束的（SIGKILL）'; log.say(`${name}：关不掉，强行结束`); child.kill('SIGKILL') }, CLOSE_MS * 3); await closed; clearTimeout(t); clearTimeout(hard) } else await closed
+    return sent || '合上输入以后自己退的'
+  } }
 }

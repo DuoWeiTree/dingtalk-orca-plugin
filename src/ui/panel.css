@@ -497,6 +497,9 @@ html.dark .qr-overlay {
 }
 
 .account-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
@@ -505,6 +508,7 @@ html.dark .qr-overlay {
 }
 
 .account-org {
+  flex-shrink: 9;
   font-size: 11.5px;
   color: var(--text-muted);
   overflow: hidden;
@@ -603,8 +607,6 @@ html.dark .qr-overlay {
   color: var(--text-primary);
 }
 .menu-confirm .row-actions { align-self: flex-end; }
-
-.menu-version { padding: 6px 8px 3px; font-size: 11px; color: var(--text-muted); }
 
 /* Issue Drawer */
 .issue-drawer-wrap {
@@ -993,7 +995,6 @@ html.dark .qr-overlay {
 /* 原型里写在标签上的样式，都挪到这里 */
 .brand-emblem.small { width: 44px; height: 44px; border-radius: 12px; }
 .ok-mark { color: var(--ok); display: inline-flex; }
-.head-gap { width: 42px; flex-shrink: 0; }
 .icon-btn.small { width: 22px; height: 22px; }
 .strong { color: var(--text-primary); }
 .row-note { font-size: 11.5px; color: var(--text-muted); }
@@ -1013,6 +1014,8 @@ html.dark .qr-overlay {
 .progress-fill.at-1 { width: 48%; }
 .progress-fill.at-2 { width: 82%; }
 .prep-dot { width: 13px; text-align: center; }
+.account-info > .plugin-id .plugin-name { font-size: 11px; font-weight: 500; line-height: 1.2; }
+.account-info > .plugin-id { align-self: flex-start; }
 .account-shared .spinner { display: block; margin-top: 1px; }
 @container panel (max-width: 295px) { .account-bar .btn-soft { padding: 0 6px; } .account-bar .avatar.none { display: none; } }
 
@@ -1294,5 +1297,5 @@ html.dark .qr-overlay {
 .org-inline-status.warn { color: var(--warn); }
 .org-why { font-size: 11px; line-height: 1.4; color: var(--text-secondary); overflow-wrap: anywhere; }
 .org-issue-bar .btn { flex-shrink: 0; }
-@container panel (max-width: 295px) { .org-stack-head { padding: 7px 10px 4px; } .org-list { padding: 0 6px 6px; } .org-add-label { display: none; } .org-add-btn { padding: 0 6px; } }
+@container panel (max-width: 295px) { .org-stack-head { padding: 7px 10px 4px; } .org-list { padding: 0 6px 6px; } .org-add-label { display: none; } .org-stack-title .help-chip { display: none; } .org-add-btn { padding: 0 6px; } }
 @container panel (min-width: 680px) { .org-stack-head { padding-left: 22px; padding-right: 22px; } .org-list { padding: 0 16px 8px; } }

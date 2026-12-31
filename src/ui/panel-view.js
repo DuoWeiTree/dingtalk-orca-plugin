@@ -1,17 +1,20 @@
 // 面板长什么样：给它现在的情况，返回网页代码。不碰页面，也不联网。
-import { ago, clock, forColleague, html, ICONS, lasted, leaveAsk, left, modeOf, MODES, quietTip, several, stopped } from './common.js'
-/** @import { BotRow, Company, Login, Scan, State } from '../protocol' */
+import { ago, clock, forColleague, html, ICONS, lasted, leaveAsk, left, modeOf, MODES, quietTip, several, stopped, versionOf } from './common.js'
+/** @import { BotRow, Company, Scan, State } from '../protocol' */
 /** 只在这一次打开里有用的：异常展开没有、哪一行展开着、哪一行在问要不要断开、账号菜单（ask 是在问要不要退出）；modes 是切模式的轻面板开着，sure 是在问要不要开全自动，ack 是勾了没有，pick 是下拉框里选的 bot；of 是菜单开在哪一家上，redo 是正在重新登录的那一家的名字。 @typedef {{ modes: boolean; sure: boolean; ack: boolean; pick: string; drawer: boolean; open: string; asking: string; busy: string; menu: '' | 'open' | 'ask'; of: string; redo: string }} Ui */
-const NONE = '还没有'
+/** 插件名和版本号，面板每一屏的顶上都有。 @param {string} v */
+const plugin = (v) => html`<span class="plugin-id"><span class="plugin-name">钉钉</span>${versionOf(v)}</span>`
+/** 还没拿到后台给的情况：why 空的是正在等，不空是后台没有回应。版本号由面板自己从装着的清单里读。 @param {string} version @param {string} why */
+export const bare = (version, why) => html`<header class="sub-header" data-key="head">${plugin(version)}</header><div class="center-stage" data-key="bare"><div class="center-card">${why ? html`<h1 class="stage-title">插件后台没有回应</h1><p class="stage-sub">${why}</p>` : html`<span class="spinner"></span>`}</div></div>`
 /** @param {State} s @param {Ui} ui */
 export function panel(s, ui, now = Date.now()) {
   const v = s.view, r = v.at === 'connect' ? s.rows.find((x) => x.botId === v.botId) : undefined, c = r && s.scan?.botId === r.botId ? s.scan : null
-  return v.at === 'login' ? login(s.login, now, ui.redo) : r && c ? connect(c, r, now) : list(s, ui, now)
+  return v.at === 'login' ? login(s, now, ui.redo) : r && c ? connect(c, r, now, s.version) : list(s, ui, now)
 }
-/** 登录的每一步。登录只是给 bot 用钉钉的，不登录也能连机器人，所以每一屏都回得去。 @param {Login} l @param {number} now @param {string} redo */
-function login(l, now, redo) {
-  const c = l.step, at = c?.status ?? 'ENV', shared = '登录一次，本机 bot 共用'
-  const page = (/** @type {string} */ key, /** @type {unknown} */ body) => html`${at !== 'SUCCESS' && html`<div class="sub-header" data-key="head"><button type="button" class="back-btn" data-act="login-close">${ICONS.back}<span>返回</span></button></div>`}<div class="center-stage view-enter" data-key="login-${key}"><div class="center-card">${body}</div></div>`
+/** 登录的每一步。登录只是给 bot 用钉钉的，不登录也能连机器人，所以每一屏都回得去。 @param {State} s @param {number} now @param {string} redo */
+function login(s, now, redo) {
+  const l = s.login, c = l.step, at = c?.status ?? 'ENV', shared = '登录一次，本机 bot 共用'
+  const page = (/** @type {string} */ key, /** @type {unknown} */ body) => html`<div class="sub-header" data-key="head">${at !== 'SUCCESS' && html`<button type="button" class="back-btn" data-act="login-close">${ICONS.back}<span>返回</span></button>`}${plugin(s.version)}</div><div class="center-stage view-enter" data-key="login-${key}"><div class="center-card">${body}</div></div>`
   const again = (/** @type {string} */ text, icon = true) => html`<div class="action-row"><button type="button" class="btn btn-primary" data-act="${c?.web ? 'login-web' : 'login'}">${icon && ICONS.refresh}<span>${text}</span></button></div>`
   if (at === 'ENV' || at === 'TOOL' || at === 'CODE') {
     const now = ['ENV', 'TOOL', 'CODE'].indexOf(at)
@@ -45,26 +48,24 @@ function login(l, now, redo) {
   if (at === 'UNAPPROVED') return page('unapproved', html`<div class="brand-emblem warn">${ICONS.clock}</div><h1 class="stage-title">管理员还没批</h1><p class="stage-sub">批了以后，再来登录一次</p><div class="action-row"><button type="button" class="btn btn-primary" data-act="login-web">重新登录</button>${qrInstead('btn-secondary')}</div>`)
   return page('failed', html`<div class="brand-emblem danger">${ICONS.alertLg}</div><h1 class="stage-title">没连上</h1><p class="stage-sub wide">${c?.message}</p>${again('重试')}`)
 }
-/** 「…」菜单最下面那行。 @param {State} s */
-const versionOf = (s) => s.version && html`<div class="menu-version">版本 ${s.version}</div>`
 /** 顶上那一条：登录着的是谁。 @param {State} s @param {Ui} ui @param {unknown} issues */
 function account(s, ui, issues) {
   if (several(s)) return companies(s, ui, issues)
   const w = s.login.who
   if (!w) return html`<header class="account-bar" data-key="account"><div class="avatar none">${ICONS.user}</div>
-      <div class="account-info"><div class="account-line1"><span class="account-name">钉钉登录</span></div><span class="account-shared">${s.login.checked ? NONE : html`<span class="spinner"></span>`}</span></div>
+      <div class="account-info"><div class="account-line1">${plugin(s.version)}</div><span class="account-shared">${s.login.checked ? '还没有登录' : html`<span class="spinner"></span>`}</span></div>
       <div class="account-actions">${s.login.checked && html`<button type="button" class="btn btn-soft btn-xs" data-act="login">扫码登录钉钉</button>`}${issues}</div></header>`
   return html`<header class="account-bar" data-key="account"><div class="avatar" data-tip="${w.name}${w.org && ` · ${w.org}`}">${[...w.name].at(-1)}<span class="avatar-dot"></span></div>
-      <div class="account-info"><div class="account-line1"><span class="account-name">${w.name}</span><span class="account-org">${w.org}</span></div><span class="account-shared">本机共用</span></div>
+      <div class="account-info"><div class="account-line1"><span class="account-name">${w.name}</span><span class="account-org">${w.org}</span></div>${plugin(s.version)}</div>
       <div class="account-actions">${issues}<button type="button" class="icon-btn" data-act="menu" aria-label="账号管理" data-tip="账号管理">${ICONS.more}</button></div>
       ${ui.menu && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot dot-ok"></span><span>本机共用 · ${MODES.find((m) => m[0] === modeOf(s).mode)?.[1]}</span></div>
         <button type="button" class="menu-item" data-act="login">${ICONS.plus}<span>登录另一家公司</span></button>
         ${ui.menu === 'ask' ? html`<div class="menu-confirm" role="alert"><span>${leaveAsk(s, '')}</span><div class="row-actions"><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-v="open">取消</button><button type="button" class="btn btn-danger btn-xs" data-act="login-out">确认退出</button></div></div>`
-          : html`<button type="button" class="menu-item danger" data-act="menu" data-v="ask">${ICONS.logout}<span>退出登录</span></button>`}${versionOf(s)}</div>`}</header>`
+          : html`<button type="button" class="menu-item danger" data-act="menu" data-v="ask">${ICONS.logout}<span>退出登录</span></button>`}</div>`}</header>`
 }
 /** 登录着几家：一家一行，哪家默认、哪家停了，不用点开就看得到。 @param {State} s @param {Ui} ui @param {unknown} issues */
 const companies = (s, ui, issues) => html`<section class="org-stack" aria-label="已登录的钉钉公司" data-key="account">
-    <div class="org-stack-head"><span class="org-stack-title"><span>钉钉账号</span><span class="count-pill tabular">${s.companies.length}</span><button type="button" class="help-chip" data-tip="本机所有 bot 共用这些登录；AI 没指定公司时用「默认」那家">i</button></span>
+    <div class="org-stack-head"><span class="org-stack-title">${plugin(s.version)}<span class="count-pill tabular">${s.companies.length} 个账号</span><button type="button" class="help-chip" data-tip="本机所有 bot 共用这些登录；AI 没指定公司时用「默认」那家">i</button></span>
       <div class="org-stack-actions"><button type="button" class="org-add-btn" data-act="login" aria-label="加一家" data-tip="扫码登录另一家公司">${ICONS.plus}<span class="org-add-label">加一家</span></button>${issues}</div></div>
     <div class="org-list">${s.companies.map((c) => company(s, c, ui))}</div></section>`
 /** 一家一行。停着的写明原因，按钮跟着原因走：登录没了才是重新登录，监听起不来是重试。 @param {State} s @param {Company} c @param {Ui} ui */
@@ -78,11 +79,11 @@ function company(s, c, ui) {
     ${open && html`<div class="popover-menu open" data-key="menu"><div class="popover-meta"><span class="dot ${dot}"></span><span>${c.name} · ${c.org}</span></div>
       ${!c.current && html`<button type="button" class="menu-item" data-act="prefer" data-id="${c.key}">${ICONS.star}<span>设为默认</span></button>`}
       ${ui.menu === 'ask' ? html`<div class="menu-confirm" role="alert"><span>${leaveAsk(s, c.key)}</span><div class="row-actions"><button type="button" class="btn btn-ghost btn-xs" data-act="menu" data-id="${c.key}" data-v="open">取消</button><button type="button" class="btn btn-danger btn-xs" data-act="login-out" data-id="${c.key}">确认退出</button></div></div>`
-        : html`<button type="button" class="menu-item danger" data-act="menu" data-id="${c.key}" data-v="ask">${ICONS.logout}<span>只退出这家</span></button>`}${versionOf(s)}</div>`}</div>`
+        : html`<button type="button" class="menu-item danger" data-act="menu" data-id="${c.key}" data-v="ask">${ICONS.logout}<span>只退出这家</span></button>`}</div>`}</div>`
 }
-/** @param {Scan} c @param {string} key @param {unknown} body */
-const stage = (c, key, body) => html`
-  <div class="sub-header" data-key="head"><button type="button" class="back-btn" data-act="back">${ICONS.back}<span>返回</span></button><span class="sub-title">连接「${c.botName}」</span><span class="head-gap"></span></div>
+/** @param {Scan} c @param {string} version @returns {(key: string, body: unknown) => ReturnType<typeof html>} */
+const staged = (c, version) => (key, body) => html`
+  <div class="sub-header" data-key="head"><button type="button" class="back-btn" data-act="back">${ICONS.back}<span>返回</span></button><span class="sub-title">连接「${c.botName}」</span>${plugin(version)}</div>
   <div class="center-stage view-enter" data-key="${key}"><div class="center-card">${body}</div></div>`
 /** @param {NonNullable<Scan['qr']>} q */
 const picture = (q) => html`<svg class="qr-svg" viewBox="0 0 ${q.size} ${q.size}" fill="var(--qr-fg)" shape-rendering="crispEdges" aria-label="扫码二维码"><path d="${q.path}"/></svg>`
@@ -90,31 +91,32 @@ const picture = (q) => html`<svg class="qr-svg" viewBox="0 0 ${q.size} ${q.size}
 const qr = (c, old) => c.qr && !old
   ? html`<button type="button" class="qr-wrap" data-act="scan-open" data-tip="扫不出来？点一下用浏览器打开" aria-label="用浏览器打开">${picture(c.qr)}</button>`
   : html`<div class="qr-wrap ${old && 'is-dimmed'}">${c.qr && picture(c.qr)}<div class="qr-overlay">${old ? html`<button type="button" class="btn btn-primary btn-sm" data-act="connect" data-id="${c.botId}">${ICONS.refresh}<span>换一个新的码</span></button>` : html`<span class="spinner"></span>`}</div></div>`
-/** 连机器人的每一步。 @param {Scan} c @param {BotRow} r @param {number} now */
-function connect(c, r, now) {
+/** 连机器人的每一步。 @param {Scan} c @param {BotRow} r @param {number} now @param {string} version */
+function connect(c, r, now, version) {
+  const stage = staged(c, version)
   const trouble = c.message && html`<p class="stage-sub warn" role="status">${c.message}</p>`
-  if (c.status === 'STARTING' || c.status === 'WAITING') return stage(c, `qr${c.n}`, html`
+  if (c.status === 'STARTING' || c.status === 'WAITING') return stage(`qr${c.n}`, html`
     <h1 class="stage-title">扫码选择机器人</h1>
     <p class="stage-sub"><span>可选已有或新建机器人</span><button class="help-chip" type="button" data-tip="默认仅自己可用，连上后可在更多设置里放宽给同事">?</button></p>
     ${qr(c, false)}
     ${c.qr && html`<div class="qr-meta"><span class="countdown-pill tabular">有效期 ${left(c.expiresAt, now)}</span><button type="button" class="btn btn-ghost btn-xs" data-act="connect" data-id="${c.botId}">${ICONS.refresh}<span>换一个码</span></button></div>`}
     ${trouble}`)
-  if (c.status === 'EXPIRED') return stage(c, 'expired', html`<h1 class="stage-title">二维码已过期</h1><p class="stage-sub">换一个新码继续连接</p>${qr(c, true)}`)
-  if (c.status === 'SCANNED' || c.status === 'SELECTING') return stage(c, 'pick', html`
+  if (c.status === 'EXPIRED') return stage('expired', html`<h1 class="stage-title">二维码已过期</h1><p class="stage-sub">换一个新码继续连接</p>${qr(c, true)}`)
+  if (c.status === 'SCANNED' || c.status === 'SELECTING') return stage('pick', html`
     <div class="brand-emblem">${ICONS.phone}</div><h1 class="stage-title">请在手机上选择机器人</h1><p class="stage-sub">选一个已有机器人，或直接新建</p>${trouble}`)
-  if (c.status === 'CREATING' || c.status === 'PUBLISHING') return stage(c, 'make', html`
+  if (c.status === 'CREATING' || c.status === 'PUBLISHING') return stage('make', html`
     <div class="brand-emblem"><span class="spinner"></span></div><h1 class="stage-title">${c.status === 'CREATING' ? '正在建机器人' : '正在发布机器人'}</h1>${trouble}`)
-  if (c.status === 'APPROVING') return stage(c, 'approve', html`
+  if (c.status === 'APPROVING') return stage('approve', html`
     <div class="brand-emblem warn">${ICONS.clock}</div><h1 class="stage-title">等管理员审批</h1><p class="stage-sub">通过后会自动连上，可以先去做别的</p>
     <div class="meta-strip tabular"><span>截止 ${clock(c.expiresAt)}</span><span class="meta-strip-sep"></span><span>重新打开 Orca 会接着等</span></div>${trouble}
     <div class="action-row"><button type="button" class="btn btn-primary" data-act="back">返回列表</button><button type="button" class="btn btn-ghost" data-act="cancel">取消等待</button></div>`)
-  if (c.status === 'SUCCESS' && r.connection) return stage(c, 'done', html`
+  if (c.status === 'SUCCESS' && r.connection) return stage('done', html`
     <div class="brand-emblem ok">${ICONS.checkLg}</div><h1 class="stage-title">已连上钉钉</h1>
     <div class="bridge-visual"><div class="bridge-node"><span class="bridge-node-name">${r.botName}</span><span class="bridge-node-role">本机 bot</span></div><div class="bridge-line"><span class="bridge-line-dot">${ICONS.check}</span></div><div class="bridge-node"><span class="bridge-node-name">${r.connection.robotName}</span><span class="bridge-node-role">钉钉机器人</span></div></div>
     ${c.note && html`<p class="stage-sub warn" role="status">${c.note}</p>`}
     <div class="action-row">${r.connection.named && html`<button type="button" class="btn btn-soft btn-sm" data-act="copy" data-text="${forColleague(r.connection.robotName)}">${ICONS.share}<span>复制给同事</span></button>`}<button type="button" class="btn btn-secondary btn-sm" data-act="copy" data-text="${r.connection.robotId}" data-tip="ID：${r.connection.robotId}">${ICONS.copy}<span>复制 ID</span></button></div>
     <div class="action-row"><button type="button" class="btn btn-primary" data-act="cancel">完成</button></div>`)
-  return stage(c, 'failed', html`
+  return stage('failed', html`
     <div class="brand-emblem danger">${ICONS.alertLg}</div><h1 class="stage-title">没连上</h1><p class="stage-sub wide">${c.message}</p>
     <div class="action-row"><button type="button" class="btn btn-primary" data-act="connect" data-id="${c.botId}">重新扫码</button><button type="button" class="btn btn-secondary" data-act="cancel">返回</button></div>`)
 }

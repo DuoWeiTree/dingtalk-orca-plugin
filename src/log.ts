@@ -22,6 +22,8 @@ export const span = (ms: number): string => { const s = Math.max(0, Math.round(m
 export function createLog(toOrca: (line: string) => void) {
   const secrets = new Set<string>(), ids = new Set<string>()
   let dir = '', broken = ''
+  /** 文件夹还没准备好时说的话（哪一版、什么系统），准备好了补写进文件。 */
+  const early: string[] = []
   function mask(s: string): string {
     for (const v of secrets) s = s.replaceAll(v, '***').replaceAll(JSON.stringify(v).slice(1, -1), '***').replaceAll(encodeURIComponent(v), '***')
     for (const v of ids) s = s.replaceAll(v, head(v))
@@ -30,8 +32,11 @@ export function createLog(toOrca: (line: string) => void) {
   function say(text: string): void {
     const line = mask(text), now = new Date()
     toOrca(line)
-    if (!dir) return
-    try { appendFileSync(path.join(dir, `${now.toISOString().slice(0, 10)}.log`), `${now.toISOString()} ${line.replace(/\r?\n/g, ' ⏎ ')}\n`, { mode: 0o600 }); broken = '' }
+    write(now, `${now.toISOString()} ${line.replace(/\r?\n/g, ' ⏎ ')}\n`)
+  }
+  function write(now: Date, text: string): void {
+    if (!dir) { if (early.length < 50) early.push(text); return }
+    try { appendFileSync(path.join(dir, `${now.toISOString().slice(0, 10)}.log`), text, { mode: 0o600 }); broken = '' }
     catch (e) { if (!broken) toOrca(`日志写不进文件：${dir}，${explain(e)}`); broken = explain(e) }
   }
   return {
@@ -43,6 +48,7 @@ export function createLog(toOrca: (line: string) => void) {
     /** 文件夹准备好以后，开始往文件里写，并清掉过期的。 */
     open(folder: string, keepDays: number) {
       dir = folder
+      if (early.length) write(new Date(), early.splice(0).join(''))
       const oldest = new Date(Date.now() - keepDays * 86400000).toISOString().slice(0, 10)
       try { for (const f of readdirSync(dir)) if (/^\d{4}-\d\d-\d\d\.log$/.test(f) && f.slice(0, 10) < oldest) { rmSync(path.join(dir, f)); say(`清掉过期日志 ${f}`) } }
       catch (e) { say(`清理过期日志失败：${dir}，${explain(e)}`) }

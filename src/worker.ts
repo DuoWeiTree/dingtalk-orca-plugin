@@ -1,7 +1,7 @@
 // 入口。启用后常驻：先检查一遍，再等面板和本机网页的操作。收发消息的事在 link.ts，每个连接一份。
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CONNECTING, health, machineProblems, overall, type Health, type Problem } from './checks'
@@ -17,6 +17,7 @@ import { createIssues, type Trouble } from './issues'
 import { createLogin } from './login'
 import { clearLeftovers, createLink, type Link } from './link'
 import { createLog, explain, head, span, type Log } from './log'
+import { readVersion } from './manifest'
 import { ask } from './orca/cli'
 import { openUrl } from './open'
 import { listBots, type Bot, type Bots } from './orca/bots'
@@ -65,7 +66,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { b } = f, link = links.get(b.id)?.link, h: Health = health(b, f.hasSecret, f.verdict, f.bot, link?.status().live ?? null)
     return { id: b.id, robotName: robotName(b), named: !!b.robot?.name, robotId: link?.status().robotCode || b.robot?.clientId || '', health: h, ownerName: b.owner?.name ?? '', confirmed: isConfirmed(b), who: b.access.who, files: b.access.files, list: b.access.list.map(person), outside: b.access.outside, reply: b.access.reply, live: link ? traffic(link) : null }
   }
-  try { state.version = String((JSON.parse(readFileSync(path.join(HERE, 'orca-plugin.json'), 'utf8')) as { version?: unknown }).version ?? '') } catch (e) { log.say(`插件自己的版本号没读到，界面上不写：${explain(e)}`) }
+  state.version = readVersion(path.join(HERE, 'orca-plugin.json'), log)
   log.say(`插件启动：${state.version || '不知道哪一版'}，${process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.versions.node}`}，${process.platform}`)
 
   const show = (patch: Partial<State>): void => { state = { ...state, ...patch }; version++; if (alive) orca.panels.post('state.changed', state) }

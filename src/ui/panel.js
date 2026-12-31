@@ -1,6 +1,6 @@
 // 面板：把后台给的情况画出来，把点的按钮告诉后台。停在哪一屏由后台记着，所以切走再切回来不会丢。
-import { arrows, copy, draw, html, modeOf, tips, toast, unpick } from './common.js'
-import { panel } from './panel-view.js'
+import { arrows, copy, draw, modeOf, tips, toast, unpick } from './common.js'
+import { bare, panel } from './panel-view.js'
 /** @import { Opened, State } from '../protocol' */
 /** @import { Ui } from './panel-view.js' */
 const frame = /** @type {HTMLElement} */ (document.getElementById('frame')), mount = /** @type {HTMLElement} */ (document.getElementById('mount')), ask = orca.plugin.request
@@ -77,7 +77,12 @@ orca.plugin.on('state.changed', (s) => {
   if (fresh.length) toast(`已自动发现新建的 bot：${fresh.map((r) => r.botName).join('、')}`)
 })
 tips(frame)
-ask('state.get').then((s) => { state ??= s; show() }, (/** @type {Error} */ e) => { console.error(e); draw(mount, html`<div class="center-stage"><div class="center-card"><h1 class="stage-title">插件后台没有回应</h1><p class="stage-sub">${e.message}</p></div></div>`) })
+/** 装着的是哪一版，面板自己从清单里读：后台没起来时也看得到。读不到就写「v?」。 */
+const installed = fetch('../../orca-plugin.json', { cache: 'no-store' }).then(async (r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return String(/** @type {{ version?: unknown }} */ (await r.json()).version ?? '') }).catch((/** @type {unknown} */ e) => { console.error('面板读不到 orca-plugin.json 里的版本号', e); return '' })
+let dead = ''
+const waitFor = async () => { const v = await installed; if (!state) draw(mount, bare(v, dead)) }
+waitFor()
+ask('state.get').then((s) => { state ??= s; show() }, (/** @type {Error} */ e) => { console.error(e); dead = e.message || '没有说原因'; return waitFor() })
 setInterval(show, 1000) // 倒计时、「几分钟前」
 const here = () => { ask('panel.here').catch((/** @type {unknown} */ e) => console.error('后台没回应', e)) }
 here(); setInterval(here, 5000)

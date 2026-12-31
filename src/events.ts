@@ -13,6 +13,7 @@ import { createMe } from './me'
 import { others } from './others'
 import type { Done, EventRow } from './protocol'
 import { createPilot } from './pilot'
+import type { Chat, Letter } from './same'
 import { clock, MINUTE, offline, plan, SPENT, type Miss } from './retry'
 import type { Bot } from './orca/bots'
 import type { Topic } from './store/find'
@@ -43,6 +44,8 @@ const OVERLAP = 3 * MINUTE, FILL_DAYS = 7, DAY = 86400000
 const GLUE = 2000, RIVAL_WAIT = 2000
 /** 断了以后一直没连回来，而网络一直是通的：满几分钟就把监听关掉、让 dws 的后台也换新，再重新开。第几次等几分钟；用完了就不再重开，dws 自己还在连。连稳 10 分钟就从头算。 */
 const STUCK = [5, 15, 30]
+/** 重开前等监听自己退订完，最多等几分钟。 */
+const PATIENT = 5
 /** 隔多久看一次断着的连回来没有。测试里改短。 */
 const step = (): number => Number(process.env.DINGTALK_ORCA_STUCK_STEP) || MINUTE
 const DROPS = [1000, MINUTE / 2, 5 * MINUTE, 30 * MINUTE]
@@ -59,7 +62,7 @@ export type Halt = { why: 'paused' | 'gone' | 'choose' | 'auth' | 'denied' | 'se
 /** 照这个来收：哪种模式、交给哪个 bot。 */
 export type Plan = { mode: 'copilot' | 'auto'; bot: { id: string; name: string } }
 export type Events = ReturnType<typeof createEvents>
-export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void; /** 登录还能不能用。 */ usable: () => boolean; /** 整台电脑上主人关掉的那几种。 */ shut: () => Kind[]; /** 选的 bot 没了。 */ gone: () => void; /** 登录着几家时是这一家的叫法，只有一家就是空的。 */ org: () => string; /** 别家已经存了同一条没有，是的话返回原因。 */ twin: (m: Msg) => string; /** 这件事别家已经提醒过没有，是的话返回是哪家；没有就算这一家提醒的。 */ already: (what: string, at: number) => string; /** 补来的这一条，退出了的哪家已经提醒过；没有就是空的。 */ told: (m: Msg) => string; /** 写给 bot 看的「公司:人」，它用 dws 时照着写。写不了就是空的。 */ profile: () => string }) {
+export function createEvents(o: { options: () => Options; /** null 是没有这个 bot，undefined 是没查到列表。 */ bot: (id: string) => Bot | null | undefined; /** 本机连着的机器人叫什么。 */ robots: () => string[]; onPaused: () => void; /** 个人事件留几天、附件最大多少。设置还没读到就是空的，这时不清理。 */ limits: () => Pick<Options, 'personalDays' | 'maxFileMB'> | null; cli: () => string | null; log: Log; changed: () => void; /** 开始或者停下监听了。 */ moved: () => void; look: () => void; /** 登录还能不能用。 */ usable: () => boolean; /** 整台电脑上主人关掉的那几种。 */ shut: () => Kind[]; /** 选的 bot 没了。 */ gone: () => void; /** 「邮箱助手」的一条私聊，几家收到的邮件里有没有同一封。 */ letter: (c: Chat) => { hit: boolean; says: string }; /** 查到一封邮件的标题了。 */ titled: () => void; /** 登录着几家时是这一家的叫法，只有一家就是空的。 */ org: () => string; /** 别家已经存了同一条没有，是的话返回原因。 */ twin: (m: Msg) => string; /** 这件事别家已经提醒过没有，是的话返回是哪家；没有就算这一家提醒的。 */ already: (what: string, at: number) => string; /** 补来的这一条，退出了的哪家已经提醒过；没有就是空的。 */ told: (m: Msg) => string; /** 写给 bot 看的「公司:人」，它用 dws 时照着写。写不了就是空的。 */ profile: () => string }) {
   const { log } = o, lanes = ALL.map((kind): Lane => ({ kind, name: `收${KINDS[kind].name}`, run: null, alone: false, up: false, upAt: 0, outAt: 0, used: 0, tries: 0, until: 0, base: '', drops: 0, again: undefined, lost: undefined, settle: () => {}, halt: new AbortController() })), laneOf = (k: Kind): Lane => lanes[ALL.indexOf(k)]!
   let who: Account | null = null, box: Inbox | null = null, boxWhy = '', paused = false, dead = false, trimmed = 0
   /** 想开着的；没开成的；点开以后还没有收成过的（all 是进副驾驶时一起开的）。试完了还是没开成，开关回到关，下次启动不会自己去开。 */
@@ -77,7 +80,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   let mode: Mode = 'off', bot: { id: string; name: string } | null = null
   /** 开着哪几种。切回默认以后也留着，下次进来照旧；「-」是一种都不要。 */
   const remember = (): void => { box?.set('kinds', [...want].join(',') || '-') }
-  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, send, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: o.gone, org: o.org, profile: o.profile })
+  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, send, blocked: () => (box?.get('auth') ? authSays(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: o.gone, org: o.org, profile: o.profile, letter: o.letter })
   /** 哪些是主人自己发的。认准了，停着的全自动接着做。 */
   const me = createMe({ log, box: () => box, who: () => who, ask, changed: () => { changed(); pilot.kick() } })
   function fail(k: Kind, why: string, x: Partial<Fail> = {}): void {
@@ -184,13 +187,17 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   async function renew(cli: string): Promise<void> {
     const bad = cut(); if (!bad.length || paused) return; const out = Math.min(...bad.map((l) => l.outAt || Date.now() - STUCK[renewed]! * step())), was = await bus(cli); if (!was || !cut().length) { log.say(was ? '刚好自己连回来了，不重开' : `断了 ${span(Date.now() - out)}，后台的情况没查成，先不重开，过几分钟再看`); return }
     renewed++; oldBus = was.pid; log.say(`断了 ${span(Date.now() - out)}，网络是通的，dws 一直没连回来，关掉重新开，第 ${renewed} 次，最多 ${STUCK.length} 次。${was.says}`)
-    const ls = lanes.filter((l) => l.run), t0 = Date.now(), closed = Promise.all(ls.map((l) => shut(l, '断了一直连不上', true))).then(() => true), again = async (): Promise<void> => {
+    const ls = lanes.filter((l) => l.run), runs = [...new Set(ls.map((l) => l.run!))], t0 = Date.now(), closed = Promise.all(ls.map((l) => shut(l, '断了一直连不上', true))).then(() => true), again = async (): Promise<void> => {
       const go = ls.filter((l) => wanted(l) && !l.run); if (!go.length) { log.say('等它退完的时候已经不用重开了：停下了，或者已经开着'); return } const now = await bus(cli); if (now?.users) log.say(`还有别的程序接在这个后台上，不去停它。${now.says}`)
       else if (now?.pid) { const args = ['event', 'stop', '--all', '--yes', ...profile()], r = await cancelable(cli, args, 40000, quit.signal); log.say(`让 dws 的后台退出：${how(cli, args, r)}${r.code === 0 ? '' : `，没成，它说：${reason(r)}`}`) }
       await open(go, '断了一直连不上，重新开')
     }
-    let t: NodeJS.Timeout | undefined; const done = await Promise.race([closed, new Promise<boolean>((r) => { t = setTimeout(() => r(false), step()) })]); clearTimeout(t)
-    if (done) { log.say(`监听都退干净了，${Date.now() - t0}ms`); return again() } log.say(`等了 ${span(step())}，监听还没退完，不强行结束，等它退完再开`); void closed.then(() => turn('断了一直连不上，重新开', again))
+    const within = async (ms: number): Promise<boolean> => { let t: NodeJS.Timeout | undefined; try { return await Promise.race([closed, new Promise<boolean>((r) => { t = setTimeout(() => r(false), ms); t.unref?.() })]) } finally { clearTimeout(t) } }, done = await within(step())
+    if (done) { log.say(`监听都退干净了，${Date.now() - t0}ms`); return again() } log.say(`等了 ${span(step())}，监听还没退完，不强行结束，等它退完再开，最多等 ${span(PATIENT * step())}`)
+    void (async () => {
+      if (!await within((PATIENT - 1) * step())) { log.say(`等了 ${span(Date.now() - t0)}，监听还没退完，不再等，照平常的关法关掉：输入早就合上了，先请它退（SIGTERM），再不退就强行结束`); const hows = await Promise.all(runs.map((r) => r.stop('等它退订等太久了'))); log.say(`监听关掉了，一共等了 ${span(Date.now() - t0)}：${[...new Set(hows)].join('、')}`) } else log.say(`监听都退干净了，等了 ${span(Date.now() - t0)}`)
+      await turn('断了一直连不上，重新开', again)
+    })().catch((e: unknown) => log.say(`等监听退完再重开时出错：${explain(e)}`))
   }
   /** 断过又连上了：断了多久、补得到补不到，和后台换了没有。 */
   function back(ls: Lane[], pid: number): void {
@@ -273,7 +280,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   }
   async function detail(b: Inbox, cli: string, c: Chore, stop: AbortSignal): Promise<void> {
     if (c.kind === 'mail') log.hideSecret(c.arg); const args = [...(c.kind === 'mail' ? ['mail', 'message', 'get', '--email', c.arg, '--id', c.id] : ['calendar', 'event', 'get', '--id', c.id, ...(c.arg ? ['--calendar-id', c.arg] : [])]), '-f', 'json', ...profile()], r = await cancelable(cli, args, 40000, stop)
-    if (stop.aborted) return; if (r.code !== 0) throw new Error(`${how(cli, args, r)}，它说：${reason(r)}`); const x = JSON.parse(r.out) as Rec; if (!b.detail(c, x.result ?? x)) log.say(`${c.kind === 'mail' ? '邮件正文' : '日程详情'}查到了，但里面没有标题：${how(cli, args, r)}，顶层有 ${keysOf(x)}`); if (c.tries) log.say(`取${c.kind === 'mail' ? '邮件正文' : '日程详情'}成了，第 ${c.tries + 1} 次才成`)
+    if (stop.aborted) return; if (r.code !== 0) throw new Error(`${how(cli, args, r)}，它说：${reason(r)}`); const x = JSON.parse(r.out) as Rec; const titled = b.detail(c, x.result ?? x); if (titled && c.kind === 'mail') o.titled(); if (!titled) log.say(`${c.kind === 'mail' ? '邮件正文' : '日程详情'}查到了，但里面没有标题：${how(cli, args, r)}，顶层有 ${keysOf(x)}`); if (c.tries) log.say(`取${c.kind === 'mail' ? '邮件正文' : '日程详情'}成了，第 ${c.tries + 1} 次才成`)
   }
   /** 送来的群消息里没有群名，不补的话 bot 按群名查不到。 */
   async function group(b: Inbox, cli: string, c: Chore, stop: AbortSignal): Promise<void> {
@@ -402,6 +409,8 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
     quiet: (): void => pilot.quiet(true), mode: (): Mode => mode, bad: (): string => boxWhy,
     /** 别家来问：这一条你存了没有。编号一样；或者都是私聊、发的人和内容一样、只差一点点时间，返回差多少毫秒。 */
     has(m: Msg): { gap: number } | null { return box?.has(m) ?? null }, /** 存东西的文件夹，没开着就是空的。 */ dir: (): string => box?.dir ?? '', met: (id: string): void => { box?.met(id); pilot.kick() },
+    /** 这个时间前后，由这一家提醒的邮件；没在提醒就没有。 */
+    letters: (at: number): Letter[] => (mode === 'off' || paused || dead ? [] : box?.letters(at) ?? []), claim: (mail: string, chat: string): void => box?.claim(mail, chat),
     /** 要退出登录了：先停下，等退完再说。返回的函数用来接着收。 */
     async hold(why: string): Promise<() => void> { paused = true; pilot.hold(true); await turn('停下', () => stopAll(why)); changed(); return () => { paused = false; pilot.hold(false); void turn('接着收', async () => { if (!who || mode === 'off') { log.say('没有接着收：这一家已经退出，或者没在监听'); return } void work(); recheck(); await open(lanes, '接着收') }) } },
     /** 现在是哪一种，交给哪个 bot；last 是最近一次选的 bot。 */
