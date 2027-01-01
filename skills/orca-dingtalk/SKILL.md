@@ -56,9 +56,9 @@ dws 说没登录，就请主人在 Orca 右侧「钉钉」面板扫码。登录�
 |---|---|---|
 | 【钉钉转来的消息】【钉钉转来的提醒】（[Message from DingTalk]、[Reminder from DingTalk]） | 有人在钉钉里找你 | 用信里的回答命令回，写什么对方就看到什么 |
 | 【主人在钉钉里收到的】（[Received in DingTalk]），写着「副驾驶」（Copilot） | 别人发给主人的 | 只在 Orca 里告诉主人，不替主人回 |
-| 【主人在钉钉里收到的】（[Received in DingTalk]），写着「全自动」（Autopilot） | 同上，主人不在 | 能办的替主人办；要回对方，只用那封信里给的记号 |
+| 【主人在钉钉里收到的】（[Received in DingTalk]），写着「全自动」（Autopilot） | 同上，主人不在，已经授权你办 | 把事情办完再汇报，不事事问主人；要回对方、要找同事，只用那封信里给的记号 |
 
-要发图片或文件、来信的不是主人、说到钱或承诺、回答命令报错，先读 [docs/letters.md](docs/letters.md)。
+要发图片或文件、来信的不是主人、全自动里哪些事要问主人、回答命令报错，先读 [docs/letters.md](docs/letters.md)。
 
 ## 不要做
 

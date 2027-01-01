@@ -8,7 +8,7 @@ import { DEFAULTS, type Options } from './fields'
 import type { Trouble } from './issues'
 import { listen, type Ended, type Listener } from './listen'
 import { NO_SCREEN, screen } from './open'
-import { explain, span, type Log } from './log'
+import { explain, shownError, span, type Log } from './log'
 import { createMe } from './me'
 import { others } from './others'
 import type { Done, EventRow } from './protocol'
@@ -60,7 +60,14 @@ const DROPS = [1000, MINUTE / 2, 5 * MINUTE, 30 * MINUTE]
 type Fail = { why: Text; hold: boolean; conflict: boolean; clear: number }
 /** 一种事件一个。run 可以是几种合用的；alone：合着开没成过，这一次运行里就单独开。used、tries：自动再试用掉的、一共开了几次；until、base：几点以前不能再试，和当时的原因；halt：断了就别再翻记录。 */
 type Lane = { kind: Kind; name: string; run: Listener | null; alone: boolean; up: boolean; /** 这一次什么时候连上的，0 是还没连上过。 */ upAt: number; /** 收着的时候断的，从几点断到现在；没断就是 0。 */ outAt: number; used: number; tries: number; until: number; base: Text; drops: number; again: NodeJS.Timeout | undefined; lost: NodeJS.Timeout | undefined; settle: () => void; halt: AbortController }
-/** 默认：不收。副驾驶：都收，只提醒主人。全自动：都收，bot 自己判断，回复由插件用主人的名义发。 */
+/** 主动发完一条，隔多久去问它到了哪个会话。 */
+const LOCATE = [1500, 6000]
+/** 回应里的每个人：员工号、哪家公司、叫什么，不管套了几层。 */
+function staff(v: unknown): { userId: string; corpId: string; name: string }[] {
+  if (!v || typeof v !== 'object') return []; const r = v as Rec, str = (x: unknown): string => (typeof x === 'string' ? x : typeof x === 'number' ? String(x) : ''), userId = str(r.userId) || str(r.orgUserId) || str(r.userid)
+  return [...(userId ? [{ userId, corpId: str(r.corpId), name: str(r.orgUserName) || str(r.name) || str(r.nick) }] : []), ...Object.values(v).flatMap(staff)]
+}
+/** 默认：不收。副驾驶：都收，只提醒主人。全自动：都收，bot 自己判断、自己办，回复和找同事说的话由插件用主人的名义发。 */
 export type Mode = 'off' | 'copilot' | 'auto'
 export const MODE_NAMES = { off: 'mode.off', copilot: 'mode.copilot', auto: 'mode.auto' } satisfies Record<Mode, Key>
 /** 这种模式叫什么。mn 是写成中文的，日志用。 */
@@ -92,7 +99,7 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   /** 开着哪几种。切回默认以后也留着，下次进来照旧；「-」是一种都不要。 */
   const remember = (): void => { box?.set('kinds', [...want].join(',') || '-') }
   /** blocked 交出去的是「哪一句」：pilot 写进给 bot 的信时照当时的语言，写日志时用中文。dws：bot 该怎么叫 dws。 */
-  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, send, blocked: () => (box?.get('auth') ? authText(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: o.gone, org: o.org, profile: o.profile, skilled: o.skilled, letter: o.letter, dws: () => dwsForBot(o.cli(), o.options().dwsCli) })
+  const pilot = createPilot({ log, options: o.options, bot: o.bot, robots: o.robots, send, blocked: () => (box?.get('auth') ? authText(box.get('auth')) : box && !box.self() ? UNSURE : ''), changed: () => changed(), onPaused: o.onPaused, gone: o.gone, org: o.org, profile: o.profile, skilled: o.skilled, letter: o.letter, dws: () => dwsForBot(o.cli(), o.options().dwsCli), colleague, whois, locate, me: () => who?.userId ?? '' })
   /** 哪些是主人自己发的。认准了，停着的全自动接着做。 */
   const me = createMe({ log, box: () => box, who: () => who, ask, changed: () => { changed(); pilot.kick() } })
   function fail(k: Kind, why: Text, x: Partial<Fail> = {}): void {
@@ -328,10 +335,30 @@ export function createEvents(o: { options: () => Options; /** null 是没有这�
   /** 用主人的名义发一条。同一个 key 发几次，钉钉那边都只有一条；AI 角标一直带着。内容不进日志。没发成的 why 是给日志看的中文；told 是给人看的那一段：钉钉的原话照原样，插件自己的话跟界面语言走。 */
   async function send(to: To, text: string, key: string): Promise<SendResult> {
     const cli = o.cli(); if (!cli || !who) return { ok: false, sure: false, why: forLog(cli ? '没有登录钉钉' : '这台电脑上没有登录工具'), told: m(cli ? 'events.send.noLogin' : 'events.why.noTool') }
-    const b = box, { r, e, line } = await post(cli, to.single ? 'open-dingtalk-id' : 'conversation-id', to.id, text, key)
+    const b = box, { r, e, line } = await post(cli, to.user ? 'user' : to.single ? 'open-dingtalk-id' : 'conversation-id', to.user || to.id, text, key) // 主动找同事的按通讯录里的 userId 发单聊
     if (e?.server.startsWith('PAT_') && b && box === b) { b.set('auth', e.server); log.say('钉钉要先授权才能发，全自动先停着，只提醒主人'); changed() }
     if (e) return { ok: false, sure: r.code === 3 || (!!e.server && e.retryable !== true), why: forLog(`${line}，它说：${e.message}`), told: typeof e.shown === 'string' ? log.mask(e.shown).slice(0, 80) : e.shown }
     try { const x = JSON.parse(r.out) as Rec; if (x.success === false || x.ok === false) return { ok: false, sure: true, why: forLog(`${line}，说没有发成`), told: m('events.send.refused') }; const task = find(x, 'openTaskId'); if (!task) log.say('发出去了，但回应里没有发送编号'); return { ok: true, task } } catch { return { ok: false, sure: false, why: forLog(`${line}，回应看不懂`), told: m('events.send.unreadable') } }
+  }
+  /** 这个 userId 在不在本公司的通讯录里：问的是登录的这一家，回应里写着别家公司的不算。全自动主动找同事之前核对用。 */
+  async function colleague(userId: string): Promise<{ ok: true; name: string } | { ok: false; sure: boolean; why: Text }> {
+    log.hideId(userId); const t0 = Date.now()
+    try {
+      const { x, line } = await ask(['contact', 'user', 'get', '--ids', userId, '-f', 'json']), one = staff(x).find((p) => p.userId === userId), yes = !!one && (!one.corpId || one.corpId === who?.corpId)
+      log.say(`核对一位同事在不在本公司的通讯录里：${line}，${yes ? '在' : one ? '是别家公司的，不算' : '没有这个人'}`); return yes ? { ok: true, name: one.name } : { ok: false, sure: true, why: '' }
+    } catch (e) { log.say(`核对一位同事在不在本公司的通讯录里，没查成，${Date.now() - t0}ms：${explain(e)}`); return { ok: false, sure: false, why: shownError(e, (s) => log.mask(s).slice(0, 80)) } }
+  }
+  /** 消息里的编号是本公司的谁：返回 userId。机器人和公司外的人，钉钉照样说成功，只是没有员工号，这时返回空的。 */
+  async function whois(openId: string): Promise<string> {
+    log.hideId(openId); const { x, line } = await ask(['contact', 'user', 'get-by-open-dingtalk-id', '--id', openId, '-f', 'json']); if (x.success !== true) throw new Error(forLog(`${line}，没说成功`))
+    const got = find(x, 'user_id') || find(x, 'userId'); if (got) log.hideId(got); log.say(`查来信的人是不是本公司的：${line}，${got ? '是' : '没有员工号，按公司外的人算'}`); return got
+  }
+  /** 主动发的那一条到了哪个会话。刚发完钉钉可能还没有，隔一会儿再问一次；两次都没有就是空的，等它送回来时再认。 */
+  async function locate(task: string): Promise<string> {
+    const b = box; for (const [i, wait] of LOCATE.entries()) {
+      await new Promise((r) => { setTimeout(r, wait).unref?.() }); if (!b || box !== b) return ''
+      const { x, line } = await ask(['chat', 'message', 'query-send-status', '--open-task-id', task, '-f', 'json']), conv = find(x, 'openConversationId'); log.say(`问主动发的那一条到了哪个会话：${line}，${conv ? `问到了${i ? `，第 ${i + 1} 次才有` : ''}` : '回应里还没有会话'}`); if (conv) return conv
+    } return ''
   }
   /** 不管套了几层，找到这个名字的值。 */
   function find(v: unknown, name: string): string { if (!v || typeof v !== 'object') return ''; for (const [k, x] of Object.entries(v)) { const y = k === name && typeof x === 'string' ? x : find(x, name); if (y) return y } return '' }

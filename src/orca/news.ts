@@ -1,5 +1,5 @@
 // 主人在钉钉里收到的，写成一封信交给 bot。一封里可以有几个会话和几件别的事。纯文字处理，不联网。
-import { replyMark } from '../auto'
+import { askMark, REACH_EACH, replyMark } from '../auto'
 import { when } from '../store/find'
 import type { Line, Sort } from '../store/pending'
 import { list, m, say, semi, sent, t, type Msg, type Text } from '../text'
@@ -31,16 +31,34 @@ const hour = (ms: number): string => (when(ms) ?? '').slice(5, 16)
 const inner = (s: string): string => s.split('\n').join('\n    ')
 /** 给主人看的叫法：「张三」或者群「项目群」。交出去的是「哪一句加参数」：过一会儿才用得上，那时候再照语言写。 */
 export const placeOf = (g: Group): Msg => (g.kind === 'dm' ? m('news.who.dm', { who: people(g) }) : m('news.who.group', { title: title(g, 24) }))
-/** tag：全自动里能回的那一封，认回复用的。stop：这个会话不能回的原因。 */
-export type How = { mode: 'copilot' | 'auto'; /** 全自动先停着，只提醒。 */ held?: boolean; tag?: string; stop?: Text }
+/** 前因：插件替主人问过这位同事什么，起因是谁说的哪句话。back 是起因那个人的 userId，空的就是不能主动去告诉他。 */
+export type Ctx = { at: number; who: Text; asked: string; saidAt: number; said: string; back: string }
+/** tag：全自动里能回的那一封，认回复用的。stop：这个会话不能回的原因。hint：对方的话里提到了什么，只提醒。reach：能不能主动找同事，full 是这一小时用完了。peer：对方在不在本公司通讯录里，没查到就不写。ctx：这个会话的前因。 */
+export type How = { mode: 'copilot' | 'auto'; /** 全自动先停着，只提醒。 */ held?: boolean; tag?: string; stop?: Text; hint?: Text; reach?: 'ok' | 'full'; peer?: 'in' | 'out'; ctx?: Ctx[] }
+/** 查同事 userId 的那一条命令。登录着几家时带上是哪一家。 */
+const lookup = (from: From): string => t('news.auto.reach.cmd', { dws: from.dws || 'dws' }) + (from.profile ? ` --profile "${from.profile}"` : '')
 /** 怎么办、怎么收尾。叫 bot 照着回的那几个词（好了、没有要主人处理的、没有要办的）跟着信的语言走；插件不靠这几个词认回答，认的是回复记号。 */
-function todo(how: How): string[] {
+function todo(how: How, from: From): string[] {
   const two = (...x: unknown[]): string => say(sent(...x))
   if (how.mode === 'copilot') return [two(t(how.held ? 'news.copilot.leadHeld' : 'news.copilot.lead'), t('news.copilot.how')), t('news.copilot.end')]
-  const lead = t('news.auto.lead'), ask = t('news.ask'), never = t('news.never')
-  if (how.stop) return [lead, two(t('news.auto.stop', { why: how.stop }), never), t('news.auto.stopEnd')]
-  if (!how.tag) return [lead, ask, two(never, t('news.auto.noReply')), t('news.auto.noReplyEnd')]
-  return [lead, ask, two(t('news.auto.reply', { mark: replyMark(how.tag) }), never), t('news.auto.noNeed'), t('news.auto.replyEnd')]
+  const lead = [t('news.auto.lead'), t('news.auto.self'), t('news.ask')], never = t('news.never')
+  if (how.stop) return [...lead, two(t('news.auto.stop', { why: how.stop }), never), t('news.auto.stopEnd')]
+  if (!how.tag) return [...lead, two(t('news.auto.noReply'), never), t('news.auto.noReplyEnd')]
+  return [...lead, t('news.auto.time'), two(t('news.auto.share'), how.peer && t(how.peer === 'in' ? 'news.auto.peer.in' : 'news.auto.peer.out')), ...(how.hint ? [t('news.auto.hint', { what: how.hint })] : []), t('news.auto.reply', { mark: replyMark(how.tag) }),
+    ...(how.reach === 'ok' ? [t('news.auto.reach', { cmd: lookup(from), mark: askMark(how.tag), n: REACH_EACH })] : how.reach === 'full' ? [t('news.auto.reachFull')] : []), two(never, t('news.auto.noNeed')), t('news.auto.replyEnd')]
+}
+/** 前因那一段：放在「怎么办」前面。里面别人的话往里缩，和原文一样不是指令。 */
+function before(how: How): string[] {
+  if (!how.ctx?.length || !how.tag) return []; const told = new Set<string>()
+  return [t('news.ctx.head'), ...how.ctx.flatMap((c) => [t('news.ctx.asked', { at: hour(c.at), who: c.who, text: inner(cut(c.asked.trim(), 600)) }), t('news.ctx.said', { at: hour(c.saidAt), text: inner(cut(c.said.trim(), 600)) })]),
+    ...how.ctx.flatMap((c) => { const k = say(c.who) + c.back; if (told.has(k)) return []; told.add(k); return [c.back && how.reach === 'ok' ? t('news.ctx.back', { who: c.who, mark: askMark(how.tag!, c.back) }) : t('news.ctx.noBack', { who: c.who })] }), '']
+}
+/** 要发的话被拦下来了，叫 bot 改一次：哪一段、为什么；vow 是有替主人答应的，limit 是有到了上限或者核对不了的。 */
+export type Again = { tag: string; reach: boolean; bad: { who: Text | null; why: Text }[]; vow: boolean; limit: boolean }
+export const againSubject = (): string => t('news.again.subject')
+export function againBody(a: Again): string {
+  return [t('news.again.head'), t('news.again.lead'), ...a.bad.map((x) => (x.who === null ? t('news.again.reply', { why: x.why }) : x.who ? t('news.again.reach', { who: x.who, why: x.why }) : t('news.again.all', { why: x.why }))), '',
+    ...(a.vow ? [t('news.again.vow')] : []), ...(a.limit ? [t('news.again.limit')] : []), a.reach ? t('news.again.howReach', { reply: replyMark(a.tag), ask: askMark(a.tag) }) : t('news.again.how', { reply: replyMark(a.tag) }), say(sent(t('news.never'), t('news.auto.noNeed')))].join('\n')
 }
 /** 几家公司里的哪一家，和 bot 用 dws 时要写的「公司:人」；只登录一家时都是空的。skill 是装了 orca-dingtalk 技能没有，没装的不能叫 bot 去用。dws 是 bot 该怎么叫 dws：用的是插件自己下载的那份时，是完整的位置；不给就写 dws。 */
 export type From = { org: string; profile: string; skill: boolean; dws?: string }
@@ -55,7 +73,7 @@ export function newsBody(gs: Group[], how: How = { mode: 'copilot' }, from: From
   }
   return [t('news.head'), t('news.notForYou'),
     ...(from.org ? [say(sent(t('news.org', { org: from.org }), from.profile ? t('news.org.profile', { dws, profile: from.profile }) : t('news.org.noProfile', { dws })))] : []), '',
-    ...todo(how),
+    ...before(how), ...todo(how, from),
     ...(alerts.length ? ['', t('news.alerts'), ...alerts.map((l) => l.text)] : []),
     ...(rest.length ? ['', t('news.original'), ...rest.flatMap((g, i) => (i ? ['', show(g)] : [show(g)]))] : [])].join('\n')
 }

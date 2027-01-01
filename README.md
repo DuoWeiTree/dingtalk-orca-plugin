@@ -22,7 +22,7 @@ You choose how much the bot does with what reaches you in DingTalk. Switch at an
 
 **Copilot** is for working hours. New messages, approvals and so on go to the bot you choose, and it tells you about them in an Orca chat (picture at the top). The plugin sends nothing to DingTalk for it.
 
-**Autopilot** is for days off. The bot decides and acts for you, and can reply in your name to direct messages and to @mentions. You have to confirm before it starts, and one click stops it. At most 5 replies an hour go to the same conversation. Messages about money, contracts, staffing or deadlines are not answered; the bot is asked to leave them for you as an item in Orca. The plugin spots these by keywords in the incoming message, in Chinese and in English whichever language the interface uses, so it can miss some.
+**Autopilot** is for days off. The bot decides, gets things done and reports in Orca afterwards: it replies in your name to direct messages and to @mentions, and when a matter needs another colleague it contacts that colleague in your company, also in your name. You have to confirm before it starts, and one click stops it. At most 5 replies an hour go to the same conversation, and at most 6 messages an hour go to colleagues it contacts on its own. Only a short list is left for you: paying, quoting a price, signing a contract, staffing decisions, approvals, giving out a password or access, deleting or anything else that cannot be undone, and anything that needs you in person. For these the bot first tells the other person "I'll confirm and get back to you", then leaves you an item in Orca. If a message the bot wants to send really commits you to a payment, a price, a contract or a staffing decision, the plugin holds it and asks the bot to revise it once; you are told only if the revision still does. Merely mentioning a price, an invoice or "tomorrow" is not held. The plugin spots these by keywords, in Chinese and in English whichever language the interface uses, so it can miss some.
 
 ![Autopilot is running; a banner in the panel has a button to switch back](assets/shot-autopilot.webp)
 
@@ -132,7 +132,7 @@ Robots you created stay in DingTalk. Delete them in the [DingTalk developer cons
 - To sign in, your company must have enabled “CLI data access” in the DingTalk admin console (the Chinese console calls it “CLI 数据访问权限”). This is DingTalk's rule for `dws`. If it is off, you can send a request to the admin while signing in.
 - Tested on Linux. Handling of `PATH`, and keeping DingTalk's authorisation page from opening by itself, have not been tried on real Windows or macOS computers.
 - Copilot has been used with one real account, on Linux.
-- Autopilot has only been tested with a simulated DingTalk, never with a real account.
+- Autopilot has only been tested with a simulated DingTalk, never with a real account. The same goes for contacting a colleague in your name, new in 0.6.1: the directory check and the direct message by staff ID follow `dws`'s own command reference and have not been run on a real account.
 - Sending pictures and files has only been tested with a simulated DingTalk.
 - Reading who can find the robot in DingTalk, new in 0.5.0, has not been run with a real account.
 - The English interface, new in 0.6.0, has been checked in an isolated Orca with a simulated DingTalk, not with a real account. `dws` itself always runs in Chinese, so text that comes straight from `dws` or DingTalk stays in Chinese.

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "dingtalk",
   "name": "钉钉 DingTalk（非官方 Unofficial）",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "让本机的 Orca bot 接上钉钉：机器人代答，个人事件提醒。非官方社区插件，与钉钉无隶属关系、未获其认可。 / Connects your Orca bots to DingTalk: robot replies and personal event alerts. Unofficial community plugin, not affiliated with or endorsed by DingTalk.",
   "icon": "assets/icon.webp",
   "cover": { "path": "assets/cover.webp", "alt": "DingTalk (Unofficial) for Orca: the plugin panel with the Silent, Copilot and Autopilot modes" },
