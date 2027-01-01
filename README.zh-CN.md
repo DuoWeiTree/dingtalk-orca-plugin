@@ -15,7 +15,7 @@ AI 替你盯钉钉：上班提醒你，休假替你回。
 
 ## 安装
 
-在 Orca 里装（上架以后）：在社区目录里找到「钉钉 DingTalk（非官方 Unofficial）」，点安装。
+在 Orca 里装：在社区目录里找到「钉钉 DingTalk（非官方 Unofficial）」，点安装。
 
 用命令装：
 

@@ -15,7 +15,7 @@ AI for your DingTalk: alerts while you work, replies while you're away, several 
 
 ## Install
 
-From Orca (once the plugin is listed): find “钉钉 DingTalk（非官方 Unofficial）” in the community directory and click install.
+From Orca: find “钉钉 DingTalk（非官方 Unofficial）” in the community directory and click install.
 
 From the command line:
 
