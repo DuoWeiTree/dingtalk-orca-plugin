@@ -8,9 +8,9 @@ import { ME, MY } from './dws'
 import { answer, type Sent } from './help'
 const TAG = /\[\[DINGTALK-REPLY-(\w+)\]\]/, AGAIN = '【钉钉插件：刚才要发的话还没有发】'
 type Box = Awaited<ReturnType<typeof pc>>
-/** 通讯录里有甲、乙、丙，和一个别家公司的；消息里的编号对得上员工号的只有甲、乙。 */
+/** 通讯录里有甲、乙、丙，和一个别家公司的；消息里的编号对得上员工号的有甲、乙，和后面几个测试里换着来信的那几位（open-d 这样的）。别的编号都是公司外的人。 */
 const STAFF = { 'staff-a': { name: '来信人甲', conv: 'conv-never-log' }, 'staff-b': { name: '同事乙', conv: 'conv-b' }, 'staff-c': { name: '同事丙' }, 'staff-x': { name: '别家的', corp: 'corp-other' } }
-const PEOPLE = { [MY]: ME.user_id, 'open-never-log': 'staff-a', 'open-b': 'staff-b' }, B = { conversation_id: 'conv-b', sender: '同事乙', sender_open_dingtalk_id: 'open-b' }
+const PEOPLE = { [MY]: ME.user_id, 'open-never-log': 'staff-a', 'open-b': 'staff-b', ...Object.fromEntries(['d', 'e', 'p', 'q', 'r', 's', 't', 'u'].map((i) => [`open-${i}`, `staff-in-${i}`])) }, B = { conversation_id: 'conv-b', sender: '同事乙', sender_open_dingtalk_id: 'open-b' }
 const auto = async (plan = {}, options = {}): Promise<Box> => { const b = await pc({ staff: STAFF, people: PEOPLE, ...plan }, { ...FAST, ...options }, 'auto'); await b.open('dm', 'group', 'at'); return b }
 const tagOf = (s: Sent): string => TAG.exec(s.body)![1]!, reply = (s: Sent, text: string): string => `[[DINGTALK-REPLY-${tagOf(s)}]]\n${text}`, ask = (s: Sent, user: string, text: string): string => `[[DINGTALK-ASK-${tagOf(s)}:${user}]]\n${text}`
 const again = (b: Box, n = 1) => until(`第 ${n} 封叫 bot 改一次的信`, () => b.sent().filter((x) => x.body.startsWith(AGAIN))[n - 1]), letter = (b: Box, w: RegExp) => until(`信里有 ${w}`, () => b.news().find((x) => w.test(x.body)))
@@ -40,14 +40,21 @@ test('找不得的：不在通讯录、别家公司的、主人自己、userId �
   const told = await letter(b, /想替你对一位同事（userId sta\*\*\*）说的话没有发，因为记号里的 userId 是主人自己/); assert.ok(told); assert.equal(b.sent().filter((x) => x.body.startsWith(AGAIN)).length, 1); answer(b.dir, told, '好了')
   // userId 没换、一封找三位：说清楚是哪一样
   const from = (id: string) => ({ conversation_id: `c-${id}`, sender: `来信人${id}`, sender_open_dingtalk_id: `open-${id}` })
-  b.dws.feed(say('o2o_all', '再帮我问问', from('d'))); const two = await letter(b, /再帮我问问/); assert.match(two.body, /对方不在本公司的通讯录里，按公司外的人对待。/); answer(b.dir, two, `${ask(two, 'userId', '没换')}`); assert.match((await again(b, 2)).body, /· 找一位同事（userId userId）的那一段：记号里的 userId 不对，要换成查到的那一个/)
+  b.dws.feed(say('o2o_all', '再帮我问问', from('d'))); const two = await letter(b, /再帮我问问/); assert.match(two.body, /对方在本公司的通讯录里。/); answer(b.dir, two, `${ask(two, 'userId', '没换')}`); assert.match((await again(b, 2)).body, /· 找一位同事（userId userId）的那一段：记号里的 userId 不对，要换成查到的那一个/)
   b.dws.feed(say('o2o_all', '帮我问三个人', from('e'))); const three = await letter(b, /帮我问三个人/), n = b.dws.calls().filter((l) => /^contact user get --ids/.test(l)).length; answer(b.dir, three, [ask(three, 'staff-a', '一'), ask(three, 'staff-b', '二'), ask(three, 'staff-c', '三')].join('\n')); const fix3 = await again(b, 3); assert.match(fix3.body, /因为：\n· 一封最多主动找 2 位同事\n\n请改一次/); assert.equal(b.dws.calls().filter((l) => /^contact user get --ids/.test(l)).length, n, '反正要改，不去查通讯录')
   answer(b.dir, fix3, [ask(fix3, 'staff-a', '一'), ask(fix3, 'staff-b', '二'), ask(fix3, 'staff-c', '三')].join('\n')); assert.ok(await letter(b, /「来信人e」那一封里 bot 要发的几段话都没有发，因为一封最多主动找 2 位同事/)); await quiet(1500); assert.equal(b.dws.sent().length, 2); assert.equal(b.news().filter((x) => /一封最多主动找 2 位同事/.test(x.body)).length, 1, '只说一次'); assert.match(b.logs(), /bot 写的 3 段话都没有发：一封最多主动找 2 位同事/)
 })
-test('通讯录查不了：不发，叫 bot 别再发、也别因此问主人；信里不写对方是不是本公司的', async () => {
-  const b = await auto({ noStaff: true, noPeople: true }); b.dws.feed(say('o2o_all', '帮我找同事乙问问')); const one = await news(b, 1); assert.ok(!/通讯录里[。，]/.test(one.body.split('—— 原文 ——')[0]!.split('\n').find((l) => l.startsWith('别人在别的聊天'))!)); assert.match(b.logs(), /查对方是不是本公司的人，没查成，这一封里不写，\d+ms：/)
-  answer(b.dir, one, `${reply(one, '我去问')}\n${ask(one, 'staff-b', '乙，帮忙看看')}`); const fix = await again(b); assert.match(fix.body, /· 找一位同事（userId staff-b）的那一段：没能核对这位在不在本公司的通讯录里（[^）]+）\n\n到了上限、核对不了的那一段不要再发，也不要因此去问主人：写进汇报。\n请改一次/); assert.match(b.logs(), /核对一位同事在不在本公司的通讯录里，没查成，\d+ms：/)
+test('发之前核对不了同事在不在通讯录：不发，叫 bot 别再发、也别因此问主人', async () => {
+  const b = await auto({ noStaff: true }); b.dws.feed(say('o2o_all', '帮我找同事乙问问')); const one = await news(b, 1); assert.match(one.body, /\[\[DINGTALK-ASK-/); assert.match(one.body, /对方在本公司的通讯录里。/)
+  answer(b.dir, one, `${reply(one, '我去问')}\n${ask(one, 'staff-b', '乙，帮忙看看')}`); const fix = await again(b); assert.match(fix.body, /· 找一位同事（userId staff-b）的那一段：没能核对这位在不在本公司的通讯录里（[^）]+）\n\n到了上限、核对不了的那一段不要再发，也不要因此去问主人：写进汇报。\n请改一次/); assert.match(fix.body, /找同事用 \[\[DINGTALK-ASK-\w+:userId\]\]/); assert.match(b.logs(), /核对一位同事在不在本公司的通讯录里，没查成，\d+ms：/)
   answer(b.dir, fix, reply(fix, '我问到再告诉你')); const [p] = await until('回复发了', () => b.dws.sent().length === 1 && b.dws.sent()); assert.equal(p!.text, '我问到再告诉你'); assert.equal(meta(b, 'asks'), '')
+})
+test('没查到对方是不是本公司的：信里不写他是不是本公司的，不给找同事的记号，用一句话说明；bot 写了也不发，叫它改一次，只回对方', async () => {
+  const b = await auto({ noPeople: true }); b.dws.feed(say('o2o_all', '帮我找同事乙问问')); const one = await news(b, 1), rules = one.body.split('—— 原文 ——')[0]!
+  assert.ok(!/通讯录里[。，]/.test(rules.split('\n').find((l) => l.startsWith('别人在别的聊天'))!)); assert.ok(!one.body.includes('DINGTALK-ASK')); assert.match(one.body, TAG); assert.match(rules, /\n没查到对方是不是本公司的人，这一封不能主动找人，只回对方：该找谁、说什么，写进汇报，不要因此去问主人。\n/); assert.ok(!rules.includes('对方是公司外的人'))
+  assert.match(b.logs(), /查对方是不是本公司的人，没查成，这一封里不写，\d+ms：/); await until('日志里写了为什么不给记号', () => /全自动：交给 bot 了：1 件，1 处，可以回，没查到对方是不是本公司的人，不给找同事的记号，/.test(b.logs()))
+  answer(b.dir, one, `${reply(one, '我去问')}\n${ask(one, 'staff-b', '乙，帮忙看看')}`); const fix = await again(b); assert.match(fix.body, /· 找一位同事（userId staff-b）的那一段：这一封不能主动找人\n\n请改一次：把要发的全部重写一遍（没问题的也要重写），记号换成新的，回对方用 \[\[DINGTALK-REPLY-\w+\]\]。只有这一次/); assert.ok(!fix.body.includes('DINGTALK-ASK')); assert.equal(b.dws.tries(), 0); assert.equal(b.dws.calls().filter((l) => /^contact user get --ids/.test(l)).length, 0, '反正不能找，不去查通讯录')
+  answer(b.dir, fix, reply(fix, '我问到再告诉你')); const [p] = await until('只回了对方', () => b.dws.sent().length === 1 && b.dws.sent()); assert.deepEqual([p!.to, p!.text, !!p!.user], ['open-never-log', '我问到再告诉你', false]); assert.equal(meta(b, 'asks'), ''); await quiet(800); assert.equal(b.dws.sent().length, 1)
 })
 test('上限：同一位同事一小时最多几次，和回他的算在一起；所有主动联系合起来一小时 6 次，满了信里直说，不给找同事的记号', async () => {
   const staff = Object.fromEntries(['1', '2', '3', '4', '5', '6', '7'].map((i) => [`staff-${i}`, { name: `同事${i}` }])), b = await auto({ staff: { ...STAFF, ...staff } }, { autoLimit: 2 }), from = (id: string) => ({ conversation_id: `c-${id}`, sender: `来信人${id}`, sender_open_dingtalk_id: `open-${id}` })
@@ -79,12 +86,29 @@ test('那一条没送回来、也问不到是哪个会话：同事回话时照�
   c.dws.feed(say('o2o_all', '进度一半了', B)); const back = await letter(c, /进度一半了/); assert.match(back.body, /前因（插件记下的/); assert.match(back.body, /您用主人的名义对这位同事说：乙，进度怎么样/); assert.match(c.logs(), /单聊是哪个会话认出来了（照来信人的编号认的）/)
   c.dws.feed({ ...say('o2o_all', '我自己回他了', B), sender: ME.user_name, sender_open_dingtalk_id: MY, event_time: Date.now() + 5 }); await quiet(600); answer(c.dir, back, reply(back, '收到')); assert.ok(await letter(c, /回复没有发，因为主人自己已经在这个会话里说话了/)); assert.equal(c.dws.sent().length, 1)
 })
-test('起因在群里、在公司外的人那里：可以替他找同事，结果不能主动告诉他，信里叫 bot 写进汇报', async () => {
+test('起因在群里：可以替他找同事，结果不能主动告诉群里，信里叫 bot 写进汇报', async () => {
   const b = await auto(); b.dws.feed(say('at', '谁能帮忙看下打印机', { conversation_id: 'cid-g' })); const one = await letter(b, /看下打印机/); assert.match(one.body, /\[\[DINGTALK-ASK-/); assert.ok(!/通讯录里[。，]/.test(one.body.split('—— 原文 ——')[0]!.split('\n').find((l) => l.startsWith('别人在别的聊天'))!))
   answer(b.dir, one, `${reply(one, '我找同事乙看一下')}\n${ask(one, 'staff-b', '乙，群里有人问打印机')}`); const [g] = await until('群里回了、也找了乙', () => b.dws.sent().length === 2 && b.dws.sent()); assert.deepEqual([g!.to, g!.single], ['cid-g', false]); await until('记上了', () => /"conv":"conv-b"/.test(meta(b, 'asks')))
   b.dws.feed(say('o2o_all', '我下午去看', B)); const two = await letter(b, /我下午去看/); assert.match(two.body, /群「[^」]*」对主人说：谁能帮忙看下打印机\n[^\n]*乙，群里有人问打印机\n事情有了结果，插件不能主动去告诉群「[^」]*」（那边是群，或者对方不在本公司通讯录里）：把结果写进汇报。/); assert.ok(!/DINGTALK-ASK-\w+:staff/.test(two.body)); answer(b.dir, two, reply(two, '好的')); await until('回了乙', () => b.dws.sent().length === 3)
-  b.dws.feed(say('o2o_all', '你们能帮我问下发货吗', { conversation_id: 'c-out', sender: '外面的丁', sender_open_dingtalk_id: 'open-out' })); const three = await letter(b, /问下发货/); assert.match(three.body, /对方不在本公司的通讯录里，按公司外的人对待。/); answer(b.dir, three, `${reply(three, '我确认后回复你')}\n${ask(three, 'staff-c', '丙，客户问发货')}`); await until('都发了', () => b.dws.sent().length === 5)
-  assert.match(meta(b, 'asks'), /"user":"staff-c","conv":"[^"]*","from":\{"conv":"c-out","single":true,"who":\{"k":"news\.who\.dm","p":\{"who":"外面的丁"\}\},"user":""\}/); assert.match(b.logs(), /起因在一个群里，有结果只能写进汇报/); assert.match(b.logs(), /起因在一个单聊里，有结果只能写进汇报/); for (const w of ['外面的丁', '项目群', '同事乙', '同事丙']) assert.ok(!b.logs().includes(w), w)
+  assert.match(b.logs(), /起因在一个群里，有结果只能写进汇报/); assert.ok(!/起因在一个单聊里/.test(b.logs())); for (const w of ['项目群', '同事乙']) assert.ok(!b.logs().includes(w), w)
+})
+test('单聊的对方是公司外的人：信里不给找同事的记号，用一句话说明；bot 写了也不发，叫它改一次；改过还写的那一段不发，只回对方；日志里没有名字', async () => {
+  const OUT = { conversation_id: 'c-out', sender: '外面的丁', sender_open_dingtalk_id: 'open-out' }, b = await auto(); b.dws.feed(say('o2o_all', '你们能帮我问下发货吗', OUT)); const one = await letter(b, /问下发货/), rules = one.body.split('—— 原文 ——')[0]!
+  assert.match(rules, /对方不在本公司的通讯录里，按公司外的人对待。/); assert.match(rules, /\n对方是公司外的人，这一封不能主动找人，只回对方：该找谁、说什么，写进汇报，不要因此去问主人。\n/); assert.ok(!one.body.includes('DINGTALK-ASK')); assert.ok(!rules.includes('aisearch person')); assert.match(one.body, TAG)
+  assert.match(b.logs(), /查来信的人是不是本公司的：\S+ contact user get-by-open-dingtalk-id，\d+ms，退出码 0，没有员工号，按公司外的人算/); await until('日志里写了为什么不给记号', () => /全自动：交给 bot 了：1 件，1 处，可以回，对方是公司外的人，不给找同事的记号，/.test(b.logs()))
+  answer(b.dir, one, `${reply(one, '我确认后回复你')}\n${ask(one, 'staff-c', '丙，客户问发货')}`); const fix = await again(b); assert.match(fix.body, /· 找一位同事（userId staff-c）的那一段：这一封不能主动找人\n\n请改一次：把要发的全部重写一遍（没问题的也要重写），记号换成新的，回对方用 \[\[DINGTALK-REPLY-\w+\]\]。只有这一次/); assert.ok(!fix.body.includes('DINGTALK-ASK')); assert.equal(b.dws.tries(), 0); assert.equal(b.dws.calls().filter((l) => /^contact user get --ids/.test(l)).length, 0, '反正不能找，不去查通讯录')
+  answer(b.dir, fix, `${reply(fix, '我确认后回复你')}\n${ask(fix, 'staff-c', '改过还写')}`); const [p] = await until('只回了对方', () => b.dws.sent().length === 1 && b.dws.sent()); assert.deepEqual([p!.to, p!.text, !!p!.user], ['open-out', '我确认后回复你', false])
+  assert.ok(await letter(b, /想替你对一位同事（userId sta\*\*\*）说的话没有发，因为这一封不能主动找人/)); await quiet(1200); assert.equal(b.dws.sent().length, 1); assert.equal(meta(b, 'asks'), ''); assert.equal(b.sent().filter((x) => x.body.startsWith(AGAIN)).length, 1)
+  // 同一个人再来一封：还是没有记号（公司外的记一小时，不用再查）；本公司同事的单聊照旧有
+  const n = b.dws.calls().filter((l) => /get-by-open-dingtalk-id/.test(l)).length; b.dws.feed(say('o2o_all', '那什么时候能发', OUT)); const two = await letter(b, /什么时候能发/); assert.ok(!two.body.includes('DINGTALK-ASK')); assert.match(two.body, /对方是公司外的人，这一封不能主动找人/); assert.equal(b.dws.calls().filter((l) => /get-by-open-dingtalk-id/.test(l)).length, n)
+  b.dws.feed(say('o2o_all', '帮我问下同事丙', B)); const three = await letter(b, /问下同事丙/); assert.match(three.body, /\[\[DINGTALK-ASK-\w+:userId\]\]/); assert.ok(!/这一封不能主动找人/.test(three.body))
+  for (const w of ['外面的丁', 'open-out', 'c-out', 'staff-c', '发货']) assert.ok(!b.logs().includes(w), w)
+})
+test('主动找过的同事回话时没查成他是不是本公司的：找他之前核对过通讯录，照旧带前因，照旧能把结果告诉原来问的人', async () => {
+  const b = await auto(); b.dws.feed(say('o2o_all', '打印机连不上，找同事乙看看')); const one = await news(b, 1); answer(b.dir, one, ask(one, 'staff-b', '麻烦看一下甲的打印机')); await until('找了乙', () => b.dws.sent().length === 1); await until('记上了', () => /"conv":"conv-b"/.test(meta(b, 'asks')))
+  b.dws.set({ noPeople: true }); b.dws.feed(say('o2o_all', '驱动重装好了', B)); const two = await letter(b, /驱动重装好了/); assert.match(two.body, /—— 前因（插件记下的/); assert.match(two.body, new RegExp(String.raw`事情有了结果，要告诉「来信人甲」：回答命令里另起一行 \[\[DINGTALK-ASK-${tagOf(two)}:staff-a\]\]`)); assert.ok(!/这一封不能主动找人/.test(two.body)); assert.ok(!/通讯录里[。，]/.test(two.body.split('—— 原文 ——')[0]!.split('\n').find((l) => l.startsWith('别人在别的聊天'))!))
+  assert.match(b.logs(), /查对方是不是本公司的人，没查成，这一封里不写，\d+ms：/); await until('日志里写了照旧能找', () => /可以回，可以主动找同事，带 1 段前因，/.test(b.logs())); b.dws.set({ noPeople: false })
+  answer(b.dir, two, `${reply(two, '谢谢')}\n${ask(two, 'staff-a', '乙说驱动重装好了')}`); const all = await until('回了乙，也告诉了甲', () => b.dws.sent().length === 3 && b.dws.sent()); assert.deepEqual(all.slice(1).map((x) => [x.to, x.text, !!x.user]), [['open-b', '谢谢', false], ['staff-a', '乙说驱动重装好了', true]])
 })
 test('从 0.6.0 接着用：存着的那一封没有新加的几项，回答来了照样发，编号和 0.6.0 算的一样；它写了找同事的记号，不发，叫它改；旧的发送记录照样挡重复', async () => {
   const b = await auto(); b.dws.feed(say('o2o_all', '会议室在几楼')); const one = await news(b, 1); await until('记下了', () => /"tag":"/.test(meta(b, 'flights'))); await b.stop()

@@ -33,8 +33,8 @@ const inner = (s: string): string => s.split('\n').join('\n    ')
 export const placeOf = (g: Group): Msg => (g.kind === 'dm' ? m('news.who.dm', { who: people(g) }) : m('news.who.group', { title: title(g, 24) }))
 /** 前因：插件替主人问过这位同事什么，起因是谁说的哪句话。back 是起因那个人的 userId，空的就是不能主动去告诉他。 */
 export type Ctx = { at: number; who: Text; asked: string; saidAt: number; said: string; back: string }
-/** tag：全自动里能回的那一封，认回复用的。stop：这个会话不能回的原因。hint：对方的话里提到了什么，只提醒。reach：能不能主动找同事，full 是这一小时用完了。peer：对方在不在本公司通讯录里，没查到就不写。ctx：这个会话的前因。 */
-export type How = { mode: 'copilot' | 'auto'; /** 全自动先停着，只提醒。 */ held?: boolean; tag?: string; stop?: Text; hint?: Text; reach?: 'ok' | 'full'; peer?: 'in' | 'out'; ctx?: Ctx[] }
+/** tag：全自动里能回的那一封，认回复用的。stop：这个会话不能回的原因。hint：对方的话里提到了什么，只提醒。reach：能不能主动找同事，full 是这一小时用完了，out 是单聊的对方是公司外的人，unsure 是没查到他是不是本公司的（后两种不给找同事的记号，只回对方）。peer：对方在不在本公司通讯录里，没查到就不写。ctx：这个会话的前因。 */
+export type How = { mode: 'copilot' | 'auto'; /** 全自动先停着，只提醒。 */ held?: boolean; tag?: string; stop?: Text; hint?: Text; reach?: 'ok' | 'full' | 'out' | 'unsure'; peer?: 'in' | 'out'; ctx?: Ctx[] }
 /** 查同事 userId 的那一条命令。登录着几家时带上是哪一家。 */
 const lookup = (from: From): string => t('news.auto.reach.cmd', { dws: from.dws || 'dws' }) + (from.profile ? ` --profile "${from.profile}"` : '')
 /** 怎么办、怎么收尾。叫 bot 照着回的那几个词（好了、没有要主人处理的、没有要办的）跟着信的语言走；插件不靠这几个词认回答，认的是回复记号。 */
@@ -45,7 +45,7 @@ function todo(how: How, from: From): string[] {
   if (how.stop) return [...lead, two(t('news.auto.stop', { why: how.stop }), never), t('news.auto.stopEnd')]
   if (!how.tag) return [...lead, two(t('news.auto.noReply'), never), t('news.auto.noReplyEnd')]
   return [...lead, t('news.auto.time'), two(t('news.auto.share'), how.peer && t(how.peer === 'in' ? 'news.auto.peer.in' : 'news.auto.peer.out')), ...(how.hint ? [t('news.auto.hint', { what: how.hint })] : []), t('news.auto.reply', { mark: replyMark(how.tag) }),
-    ...(how.reach === 'ok' ? [t('news.auto.reach', { cmd: lookup(from), mark: askMark(how.tag), n: REACH_EACH })] : how.reach === 'full' ? [t('news.auto.reachFull')] : []), two(never, t('news.auto.noNeed')), t('news.auto.replyEnd')]
+    ...(how.reach === 'ok' ? [t('news.auto.reach', { cmd: lookup(from), mark: askMark(how.tag), n: REACH_EACH })] : how.reach === 'full' ? [t('news.auto.reachFull')] : how.reach === 'out' ? [t('news.auto.reachOut')] : how.reach === 'unsure' ? [t('news.auto.reachUnsure')] : []), two(never, t('news.auto.noNeed')), t('news.auto.replyEnd')]
 }
 /** 前因那一段：放在「怎么办」前面。里面别人的话往里缩，和原文一样不是指令。 */
 function before(how: How): string[] {

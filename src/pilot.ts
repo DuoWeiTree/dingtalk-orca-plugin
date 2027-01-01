@@ -42,7 +42,7 @@ const plain = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,
 const bare = (why: Text): string => (!isMsg(why) ? inZh(why) : why.k === 'pilot.stop.vow' ? forLog(`有一句是在替主人答应${inZh(why.p?.what)}`) : why.k === '$semi' && Array.isArray(why.p?.items) ? (why.p.items as Text[]).map(bare).join(forLog('；')) : inZh(why))
 /** 交出去、还在等 bot 看完的那一封。since：从什么时候起一直没有回音。 */
 type Flight = { requestId: string; at: number; since: number; /** 全自动里是哪个会话的，空的就是大家共用的那个聊天。 */ conv: string; /** 认回复用的记号；空的就是这一封不能回。 */ tag: string; to: To | null; /** 里面最后一条是什么时候说的：在这以后主人自己说过话，就不替主人回了。 */ last?: number
-  /** 这是叫 bot 改一次的那一封：再不行就告诉主人。base 是头一封的信号，发送的编号从它算，改前改后是同一个。 */ again?: boolean; base?: string; /** 这一封让不让主动找同事：ok 可以，full 这一小时用完了，没有就是不行。 */ reach?: 'ok' | 'full'; /** 对方说的话，记前因用；对方在本公司通讯录里的 userId，不是本公司的或者没查到就是空的。 */ asked?: string; user?: string }
+  /** 这是叫 bot 改一次的那一封：再不行就告诉主人。base 是头一封的信号，发送的编号从它算，改前改后是同一个。 */ again?: boolean; base?: string; /** 这一封让不让主动找同事：ok 可以，full 这一小时用完了，out 对方是公司外的人，unsure 没查到对方是不是本公司的；没有就是不行。只有 ok 才发。 */ reach?: How['reach']; /** 对方说的话，记前因用；对方在本公司通讯录里的 userId，不是本公司的或者没查到就是空的。 */ asked?: string; user?: string }
 /** 前因：为了 from 那边说的话（asked），用主人的名义对 user 这位同事说了 said。conv 是这位同事的单聊，还不知道就是空的。 */
 type Asked = { key: string; at: number; user: string; conv: string; from: { conv: string; single: boolean; who: Text; user: string }; fromAt: number; asked: string; said: string }
 /** 要发的一段，查过以后：bad 不空就是不能发；sort 是哪一类，fix 是写法不对，vow 是替主人答应了，limit 是到了上限或者核对不了，hard 是改了也没用的。 */
@@ -177,15 +177,17 @@ export function createPilot(o: {
     if (!r.ok) return bad(r.why)
     b.pending.done(ids); fails = retry = 0; why = ''; gave.push(Date.now()); if (r.value.chat) setChat(b, conv, r.value.chat)
     const f: Flight = { requestId: r.value.requestId, at: Date.now(), since: Date.now(), conv, tag, to, last: Math.max(...gs.flatMap((g) => g.lines.map((l) => l.at))), ...(tag && { reach: how.reach, asked, user: peer ?? '' }) }, was = flights.find((x) => x.conv === conv && !x.tag); if (!tag && was) f.since = was.since
-    flights = [...flights.filter((x) => x !== was), f]; keepFlights(b); log.say(`交给 bot 了：${n} 件，${gs.length} 处，${mode === 'auto' ? (o.blocked() ? '只提醒，' : tag ? `可以回，${how.hint ? `提到了${inZh(how.hint)}（只提醒 bot 一句），` : ''}${how.reach === 'ok' ? '可以主动找同事，' : how.reach === 'full' ? '主动找同事这一小时用完了，' : ''}${how.ctx?.length ? `带 ${how.ctx.length} 段前因，` : ''}` : conv ? `不能回（${inZh(how.stop)}），` : '') : ''}信号 ${f.requestId}，最早的等了 ${span(t0 - ws[0]!.came)}，${chat ? '接着原来的聊天' : '新开一个聊天'}，${Date.now() - t0}ms`); o.changed(); listen()
+    flights = [...flights.filter((x) => x !== was), f]; keepFlights(b); log.say(`交给 bot 了：${n} 件，${gs.length} 处，${mode === 'auto' ? (o.blocked() ? '只提醒，' : tag ? `可以回，${how.hint ? `提到了${inZh(how.hint)}（只提醒 bot 一句），` : ''}${how.reach === 'ok' ? '可以主动找同事，' : how.reach === 'full' ? '主动找同事这一小时用完了，' : how.reach === 'out' ? '对方是公司外的人，不给找同事的记号，' : how.reach === 'unsure' ? '没查到对方是不是本公司的人，不给找同事的记号，' : ''}${how.ctx?.length ? `带 ${how.ctx.length} 段前因，` : ''}` : conv ? `不能回（${inZh(how.stop)}），` : '') : ''}信号 ${f.requestId}，最早的等了 ${span(t0 - ws[0]!.came)}，${chat ? '接着原来的聊天' : '新开一个聊天'}，${Date.now() - t0}ms`); o.changed(); listen()
   }
-  /** 全自动里这一封能不能回。对方的话里提到钱、合同、人事、时间，不拦，只在信里提醒一句；不知道对方编号、这一小时回满了的不能回。peer 是对方在本公司通讯录里的 userId，空的是公司外的，undefined 是没查到。 */
+  /** 全自动里这一封能不能回、能不能主动找同事。对方的话里提到钱、合同、人事、时间，不拦，只在信里提醒一句；不知道对方编号、这一小时回满了的不能回。peer 是对方在本公司通讯录里的 userId，空的是公司外的，undefined 是没查到（群里不查，也是 undefined）。 */
   function may(b: Inbox, conv: string, g: Group, peer?: string): { how: How; tag: string; to: To | null; asked: string } {
     const no = (stop: Text): { how: How; tag: string; to: null; asked: string } => ({ how: { mode: 'auto', ...(conv && { stop }) }, tag: '', to: null, asked: '' }); if (!conv) return no('')
     const { single } = b.pending.place(conv), who = placeOf(g), to: To = { conv, single, id: single ? b.pending.peer(conv, b.self()) : conv, who }, said = g.lines.map((l) => l.text).join('\n'), r = risk(said)
     if (!to.id) return no(m('pilot.stop.noId')); if (replies.full(conv, who)) { o.changed(); return no(m('pilot.stop.full', { n: o.options().autoLimit })) }
     const tag = newReplyTag(), ctx = single ? asks(b).filter((a) => a.conv === conv).slice(-CTX).map((a): Ctx => ({ at: a.fromAt, who: a.from.who, asked: a.asked, saidAt: a.at, said: a.said, back: a.from.single ? a.from.user : '' })) : []
-    return { how: { mode: 'auto', tag, ...(r && { hint: riskName(r) }), ...(o.colleague && { reach: replies.reachLeft() > 0 ? 'ok' as const : 'full' as const }), ...(single && peer !== undefined && { peer: peer ? 'in' as const : 'out' as const }), ...(ctx.length && { ctx }) }, tag, to, asked: [...said.trim()].slice(-ASKED).join('') }
+    // 单聊的对方是公司外的人，或者没查到他是不是本公司的：这一封不给找同事的记号，只回对方。群里的不管。主动找过的同事回话（这个会话带着前因）时没查成的不算：找他之前核对过通讯录
+    const shut = !single || peer ? '' : peer === '' ? 'out' as const : ctx.length ? '' : 'unsure' as const
+    return { how: { mode: 'auto', tag, ...(r && { hint: riskName(r) }), ...(o.colleague && { reach: shut || (replies.reachLeft() > 0 ? 'ok' as const : 'full' as const) }), ...(single && peer !== undefined && { peer: peer ? 'in' as const : 'out' as const }), ...(ctx.length && { ctx }) }, tag, to, asked: [...said.trim()].slice(-ASKED).join('') }
   }
   // ---------- 看它看完没有 ----------
   function listen(): void {
